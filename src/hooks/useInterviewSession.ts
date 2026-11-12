@@ -1030,7 +1030,9 @@ export const useInterviewSession = (
     micHold,
     claraSpeaking,
     endReason: interviewComplete ? (brainUiState?.endReason ?? 'completed') : null,
-    answered: !!brainUiState?.answered,
+    // An interview server that predates this field does not say; assume answered so feedback is
+    // never skipped. Before the first reply there is nothing to answer yet.
+    answered: brainUiState ? brainUiState.answered ?? true : false,
     setPushToTalkMode,
     flushPushToTalkTurn,
     sendTypedMessage,

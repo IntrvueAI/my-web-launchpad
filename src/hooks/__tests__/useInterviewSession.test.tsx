@@ -722,8 +722,9 @@ describe("Live session control delivery", () => {
 
   it("reports why the interview ended and whether anything was answered", async () => {
     mocks.brain
-      .mockResolvedValueOnce(timed())
+      .mockResolvedValueOnce({ ...timed(), uiState: { ...timed().uiState, answered: false } })
       .mockResolvedValueOnce({ ...timed(), done: true, say: "That's time.", uiState: { ...timed().uiState, endReason: "time_up", answered: true } });
+    expect(session.answered).toBe(false);
     await act(async () => {
       await session.startInterview("user");
     });
@@ -733,6 +734,14 @@ describe("Live session control delivery", () => {
     await act(async () => { vi.advanceTimersByTime(650); });
     expect(session.interviewComplete).toBe(true);
     expect(session.endReason).toBe("time_up");
+    expect(session.answered).toBe(true);
+  });
+
+  it("treats an interview server that does not report answers as answered, so feedback is never skipped", async () => {
+    mocks.brain.mockResolvedValue(timed());
+    await act(async () => {
+      await session.startInterview("user");
+    });
     expect(session.answered).toBe(true);
   });
 
