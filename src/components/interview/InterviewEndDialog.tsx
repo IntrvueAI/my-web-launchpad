@@ -19,10 +19,8 @@ export interface InterviewEndDialogProps {
   single?: boolean;
   /** Overall limit in minutes, for the session_limit wording. */
   limitMinutes?: number;
-  /** Nothing was answered: there is no feedback, and paid credits come back automatically. */
+  /** Nothing was answered, so there is no feedback to give. */
   unanswered?: boolean;
-  /** The interview used credits (not free, a guest invitation or an administrator). */
-  paid?: boolean;
   /** Feedback is already being prepared (the call stopped by itself). */
   preparing?: boolean;
   onFinish: () => void;
@@ -62,7 +60,7 @@ export function endReasonCopy(reason: EndReason, unit: InterviewEndDialogProps["
  * finished her closing line (or straight away when the call reached its time limit) and must be
  * answered: get feedback, or stay on the page for a moment.
  */
-export function InterviewEndDialog({ open, reason, unit, single, limitMinutes, unanswered, paid, preparing, onFinish, onStay }: InterviewEndDialogProps) {
+export function InterviewEndDialog({ open, reason, unit, single, limitMinutes, unanswered, preparing, onFinish, onStay }: InterviewEndDialogProps) {
   const copy = endReasonCopy(reason, unit, single, limitMinutes);
   const Icon = reason === "time_up" || reason === "session_limit" ? Clock : reason === "candidate" ? Hand : CheckCircle2;
   return (
@@ -80,10 +78,7 @@ export function InterviewEndDialog({ open, reason, unit, single, limitMinutes, u
         <div className="space-y-4 p-6">
           <AlertDialogDescription className="text-base leading-relaxed text-foreground">{copy.text}</AlertDialogDescription>
           {unanswered ? (
-            <p className="rounded-xl bg-muted p-3 text-sm">
-              You didn't answer anything this time, so there's no feedback to give.
-              {paid ? " Your credits will be returned automatically." : ""}
-            </p>
+            <p className="rounded-xl bg-muted p-3 text-sm">You didn't answer anything this time, so there's no feedback to give.</p>
           ) : (
             <p className="text-sm text-muted-foreground">
               {preparing ? "Your feedback is being prepared now. It usually takes under a minute." : "Your feedback is ready to prepare. It usually takes under a minute."}

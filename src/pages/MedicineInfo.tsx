@@ -23,8 +23,8 @@ export default function MedicineInfo({ faq = false }: { faq?: boolean }) {
       "Find a quiet room, use headphones if you can, and check your microphone on the interview page before you start. Clara works out that you have finished when you stop talking, so say a whole answer in one go, or say \"let me think\" instead of going silent. Push to talk lets you hold a button while you speak if your room is noisy. The interview setup guide explains it all step by step.",
     ],
     [
-      "What happens if an interview ends before I answer?",
-      "If an interview ends before you have answered anything, for example the call drops at the start or you end it straight away, the credits come back automatically. If the connection drops part-way through, your answers are saved: rejoin from your dashboard within 15 minutes and Clara recaps where you were.",
+      "What if something goes wrong at the start?",
+      "If the call doesn't connect, or the interview ends within its first 15 seconds, the credits come back automatically. If the connection drops part-way through, your answers are saved: rejoin from your dashboard within 15 minutes and Clara recaps where you were.",
     ],
     [
       "Can I use a keyboard?",

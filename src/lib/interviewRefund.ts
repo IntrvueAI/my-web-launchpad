@@ -1,7 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
 
 /**
- * Whether an interview's credits were returned automatically (it ended before any answer).
+ * Whether an interview's credits were returned automatically (it never reached Clara, or ended
+ * within its first 15 seconds).
  * Medicine refunds are rows in medicine_credit_ledger; 11+ charges record refunded_at. Both are
  * readable by their owner. Returns false when nothing was charged (free, guest or administrator).
  */

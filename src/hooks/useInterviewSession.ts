@@ -86,6 +86,9 @@ interface UseInterviewSessionReturn {
   endReason: NonNullable<BrainResponse['uiState']['endReason']> | null;
   /** The candidate has answered or skipped at least one question in this interview. */
   answered: boolean;
+  /** When Clara's first line was sent in a new interview (null before, and for a rejoined one).
+   *  Interviews that end within 15 seconds of this return their credits. */
+  claraStartedAt: number | null;
   /** While true, Deepgram's own turn-end (VAD) is ignored — only flushPushToTalkTurn() submits. */
   setPushToTalkMode: (active: boolean) => void;
   /** Called on push-to-talk release: submits whatever's been said as ONE turn. */
@@ -203,6 +206,8 @@ export const useInterviewSession = (
   // What the page wants the microphone to be; applied once the opening hold ends.
   const micWantRef = useRef<{ muted: boolean; reason: MicMuteReason }>({ muted: false, reason: 'user' });
   const mutedSinceRef = useRef<number | null>(null);
+  const [claraStartedAt, setClaraStartedAt] = useState<number | null>(null);
+  const claraStartedRef = useRef(false);
 
   // Session logging and health monitoring
   const sessionLogger = useInterviewSessionLogger();
@@ -238,6 +243,11 @@ export const useInterviewSession = (
     logDebug({ source: 'anam', kind: 'request', label: 'client.talk()', detail: say });
     voiceRef.current.spoke(say, Date.now());
     if (micHoldRef.current && openingLineAtRef.current === null) openingLineAtRef.current = Date.now();
+    // The refund clock runs from Clara's first line in a new interview; a rejoined one is past it.
+    if (!claraStartedRef.current) {
+      claraStartedRef.current = true;
+      if (!startOptsRef.current.resume) setClaraStartedAt(Date.now());
+    }
     try {
       await client.talk(say);
     } catch (err) {
@@ -610,6 +620,8 @@ export const useInterviewSession = (
       startedRef.current = false;
       startOptsRef.current = opts;
       stopVoiceLoop();
+      claraStartedRef.current = false;
+      setClaraStartedAt(null);
 
       // Start session logging — for the engine path we MUST have the session_reference before the
       // first brain call. Stop here if the database cannot create an owned session.
@@ -1033,6 +1045,7 @@ export const useInterviewSession = (
     // An interview server that predates this field does not say; assume answered so feedback is
     // never skipped. Before the first reply there is nothing to answer yet.
     answered: brainUiState ? brainUiState.answered ?? true : false,
+    claraStartedAt,
     setPushToTalkMode,
     flushPushToTalkTurn,
     sendTypedMessage,

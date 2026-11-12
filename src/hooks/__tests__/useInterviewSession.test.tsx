@@ -515,6 +515,21 @@ describe("Live session control delivery", () => {
     expect(mocks.resume).toHaveBeenCalledWith("uuid-2", "REF2");
     expect(mocks.token).toHaveBeenCalledWith("get-anam-session-token", expect.objectContaining({ body: expect.objectContaining({ sessionReference: "REF2" }) }));
     expect(mocks.brain).toHaveBeenCalledWith(expect.objectContaining({ action: "start", resume: true }));
+    // A rejoined interview is past its first 15 seconds, so no refund clock starts.
+    expect(session.claraStartedAt).toBeNull();
+  });
+  it("starts the 15-second refund clock with Clara's first line in a new interview", async () => {
+    mocks.brain.mockResolvedValue(response(0));
+    expect(session.claraStartedAt).toBeNull();
+    const before = Date.now();
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    expect(session.claraStartedAt).toBeGreaterThanOrEqual(before);
+    const first = session.claraStartedAt;
+    act(() => session.sendTypedMessage("An answer."));
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(session.claraStartedAt).toBe(first);
   });
   it("repeats a reply without advancing or duplicating the transcript", async () => {
     mocks.brain.mockResolvedValueOnce(response(0));

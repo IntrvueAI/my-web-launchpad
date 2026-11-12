@@ -103,7 +103,11 @@ export function InterviewGuide({ audience, compact = false }: { audience: GuideA
           </ul>
         )}
         <Note icon={<RefreshCw className="h-4 w-4" aria-hidden />}>
-          <strong>Credits are safe.</strong> If an interview ends before you've answered anything, for example the call drops at the start or you end it straight away, your credits are returned automatically.
+          {medicine ? (
+            <><strong>Credits are safe.</strong> If the call doesn't connect, or the interview ends within its first 15 seconds (for example something goes wrong straight away and you end it), your credits are returned automatically.</>
+          ) : (
+            <><strong>Credits are safe.</strong> If the call doesn't connect, press Start again on the same page: you won't be charged again. If the interview ends within its first 15 seconds, the credits are returned automatically.</>
+          )}
         </Note>
       </Section>
 

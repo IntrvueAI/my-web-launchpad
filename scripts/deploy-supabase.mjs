@@ -40,7 +40,7 @@ const allowedMigrations = new Set([
   "20261022000003_medicine_credits.sql",
   "20261024000001_creator_programme.sql",
   "20261104000001_creator_codes.sql",
-  "20261112000001_unanswered_interview_refunds.sql",
+  "20261112000001_short_interview_refunds.sql",
   "20261022000001_school_guest_trials.sql",
   "20261015000001_medicine_question_wording.sql",
   "20261006000001_school_classes.sql",

@@ -52,6 +52,9 @@ interface InterviewPlatformProps {
 
 type BrainUiState = ReturnType<typeof useInterviewSession>['brainUiState'];
 
+/** Interviews that end within this long of Clara starting return their credits automatically. */
+const REFUND_WINDOW_MS = 15_000;
+
 /**
  * Human progress label for the top bar / panel. Two-phase mocks (11+) show a friendly
  * "Getting to know you" during the about-you phase instead of "Question 1, 2, 3…", and number the
@@ -174,7 +177,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     brainUiState,
     interviewComplete,
     stationTimer, beginResponse, rejoinable, rejoin, micStream, getPeerConnection, lastReplyMs,
-    micHold, claraSpeaking, endReason, answered
+    micHold, claraSpeaking, endReason, answered, claraStartedAt
   } = useInterviewSession(videoRef, interviewType, lab);
   // Connection and microphone quality, measured on this device, with one suggestion at a time.
   const quality = useCallQuality({
@@ -198,7 +201,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   // Why the interview ended, shown in a popup once Clara has finished her closing line.
   const [endDialog, setEndDialog] = useState<{ reason: EndReason } | null>(null);
   const [endDialogSeen, setEndDialogSeen] = useState(false);
-  // An interview that ended before any answer: no feedback, and paid credits come back automatically.
+  // An interview that ended after Clara started but before any answer: there is no feedback to give.
   const [unansweredEnd, setUnansweredEnd] = useState<{ refunded: boolean } | null>(null);
   const [rejoinDialogClosed, setRejoinDialogClosed] = useState(false);
   const paid = !lab && !isAdmin && !user?.app_metadata?.mmi_guest_trial && (interviewType.category === 'medicine'
@@ -209,6 +212,21 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   const sessionLimitMinutes = interviewType.sessionLimitMinutes ?? interviewType.duration;
   const answeredRef = useRef(answered);
   answeredRef.current = answered;
+  const brainStartedRef = useRef(false);
+  brainStartedRef.current = !!brainUiState;
+  // Credits come back if the interview ends within 15 seconds of Clara starting (the server allows a
+  // few seconds more for the end request to arrive), so the page only promises it inside 15.
+  const [refundWindowOpen, setRefundWindowOpen] = useState(false);
+  const refundWindowRef = useRef(false);
+  refundWindowRef.current = refundWindowOpen;
+  useEffect(() => {
+    if (claraStartedAt === null) { setRefundWindowOpen(false); return; }
+    const left = claraStartedAt + REFUND_WINDOW_MS - Date.now();
+    setRefundWindowOpen(left > 0);
+    if (left <= 0) return;
+    const timer = setTimeout(() => setRefundWindowOpen(false), left);
+    return () => clearTimeout(timer);
+  }, [claraStartedAt]);
 
   const medicineTimer = interviewType.category === 'medicine' && isStreaming ? stationTimer : null;
   // Preview 'readable-room': the light Medicine theme plus 12.5% larger text while this page is open.
@@ -384,8 +402,11 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   // Handle stopping the interview session and generate feedback
   const handleStopInterview = useCallback(async () => {
     let feedbackReady = false;
-    // Nothing was answered: there is no feedback to give, and paid credits come back automatically.
-    const unanswered = engineDriven && !answeredRef.current;
+    // Clara started but nothing was answered: there is no feedback to give.
+    const started = brainStartedRef.current;
+    const unanswered = engineDriven && started && !answeredRef.current;
+    // Credits come back within the first 15 seconds, or (Medicine) when Clara never started.
+    const mayRefund = paid && (refundWindowRef.current || unanswered || (!started && interviewType.category === 'medicine'));
     const endedSession = sessionId;
     try {
       setIsGeneratingFeedback(!unanswered);
@@ -393,15 +414,23 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
       // Stop the interview and get transcription
       const transcription = await stopInterview();
 
+      const refunded = !!endedSession && mayRefund && await interviewWasRefunded(endedSession, interviewType.category === 'medicine');
+      if (refunded && user) {
+        void queryClient.invalidateQueries({ queryKey: ['medicine-credits', user.id] });
+        void queryClient.invalidateQueries({ queryKey: ['credits', user.id] });
+      }
       if (unanswered) {
-        const refunded = !!endedSession && paid && await interviewWasRefunded(endedSession, interviewType.category === 'medicine');
         setUnansweredEnd({ refunded });
-        if (refunded && user) {
-          void queryClient.invalidateQueries({ queryKey: ['medicine-credits', user.id] });
-          void queryClient.invalidateQueries({ queryKey: ['credits', user.id] });
-        }
         feedbackReady = true;
         return;
+      }
+      if (refunded && !transcription) {
+        feedbackReady = true;
+        toast({ title: 'Interview closed', description: "Clara hadn't started, so your credits have been returned." });
+        return;
+      }
+      if (refunded) {
+        toast({ title: 'Credits returned', description: 'The interview ended within its first 15 seconds, so your credits have been returned.' });
       }
 
       if (transcription && user) {
@@ -914,9 +943,13 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                 endHint={endHintText || undefined}
                 endConfirmText={interviewComplete
                   ? "Clara has finished. We'll close the call and prepare your feedback."
-                  : engineDriven && !answered
-                    ? `You haven't answered a question yet, so there won't be any feedback.${paid ? ' Your credits will be returned automatically.' : ''}`
-                    : "We'll stop the call and prepare feedback on what you've said so far."}
+                  : paid && refundWindowOpen
+                    ? "You're within the first 15 seconds, so ending now returns your credits automatically."
+                    : paid && !brainUiState && interviewType.category === 'medicine'
+                      ? "Clara hasn't started yet, so ending now returns your credits automatically."
+                      : engineDriven && brainUiState && !answered
+                        ? `You haven't answered a question yet, so there won't be any feedback.${paid ? ' Credits are only returned in the first 15 seconds.' : ''}`
+                        : "We'll stop the call and prepare feedback on what you've said so far."}
                 onSkipQuestion={engineDriven ? skipQuestion : undefined}
                 topics={
                   engineDriven && brainUiState?.mode === 'practice'
@@ -1020,7 +1053,6 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
           single={brainUiState?.targetQuestions === 1}
           limitMinutes={sessionLimitMinutes}
           unanswered={engineDriven && !answered}
-          paid={paid}
           preparing={endDialog.reason === 'session_limit' && isGeneratingFeedback}
           onFinish={() => {
             const reason = endDialog.reason;

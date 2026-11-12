@@ -113,9 +113,8 @@ export interface AgentState {
 export type BriefDelivery = 'read' | 'aloud';
 
 /**
- * The candidate has answered or deliberately skipped a question. Mirrors interview_was_answered()
- * in supabase/migrations/20261112000001_unanswered_interview_refunds.sql: an interview that ends
- * before this is true returns its credits automatically.
+ * The candidate has answered or deliberately skipped a question. Until then there is nothing to
+ * give feedback on, so an interview that ends first closes without generating feedback.
  */
 export function interviewWasAnswered(state: Pick<AgentState, 'evidence' | 'currentStudentTurns'> | null | undefined): boolean {
   if (!state) return false;

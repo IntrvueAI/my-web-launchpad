@@ -38,12 +38,11 @@ describe("Why the interview ended", () => {
     expect(onStay).toHaveBeenCalledTimes(1);
   });
 
-  it("says when nothing was answered and paid credits come back", () => {
-    act(() => root.render(<InterviewEndDialog open reason="completed" unit="question" unanswered paid onFinish={() => {}} />));
-    expect(document.body.textContent).toContain("You didn't answer anything this time, so there's no feedback to give. Your credits will be returned automatically.");
-    expect(button("Close the interview")).toBeTruthy();
+  it("says when nothing was answered, without promising a refund it cannot give after 15 seconds", () => {
     act(() => root.render(<InterviewEndDialog open reason="completed" unit="question" unanswered onFinish={() => {}} />));
-    expect(document.body.textContent).not.toContain("credits will be returned");
+    expect(document.body.textContent).toContain("You didn't answer anything this time, so there's no feedback to give.");
+    expect(document.body.textContent).not.toContain("credits");
+    expect(button("Close the interview")).toBeTruthy();
   });
 
   it("waits while feedback is prepared after the time limit", () => {

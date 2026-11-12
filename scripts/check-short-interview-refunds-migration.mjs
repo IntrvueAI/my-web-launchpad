@@ -1,6 +1,7 @@
-// Unanswered-interview refunds in isolated PostgreSQL: Medicine and 11+ credits come back once when
-// an interview ends before any answer, never after an answer or a deliberate skip, and 11+ charges
-// follow a retried interview instead of being lost or doubled.
+// Short-interview refunds in isolated PostgreSQL: Medicine and 11+ credits come back once when an
+// interview never reaches Clara or ends within its first 15 seconds (20 on the server, for the
+// end request to arrive), never later; the start time is server-only; 11+ charges follow a
+// retried interview instead of being lost or doubled.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { PGlite } = await import(
@@ -35,10 +36,15 @@ const newSession = async (type, user = student) => {
   await as("service_role");
   return id;
 };
-// Only the interview brain (service role) writes engine state.
-const brain = async (id, state) => {
+// Only the interview brain (service role) writes engine state; its first write starts the clock.
+const brain = async (id, state = { done: false, evidence: [], currentStudentTurns: [] }) => {
   await as("service_role");
   await db.query("UPDATE interview_sessions SET engine_state=$2, engine_revision=engine_revision+1 WHERE id=$1", [id, JSON.stringify(state)]);
+};
+// Pretend Clara started this many seconds ago.
+const startedAgo = async (id, seconds) => {
+  await as("service_role");
+  await db.query(`UPDATE interview_sessions SET engine_started_at=now()-interval '${Number(seconds)} seconds' WHERE id=$1`, [id]);
 };
 const end = async (id, status = "completed", user = student) => {
   await as("authenticated", user);
@@ -51,8 +57,7 @@ const consume = async (amount, user = student) => {
   await as("service_role");
   return ok;
 };
-const welcomed = { done: false, transcript: [{ role: "assistant", content: "Hello" }], evidence: [], currentStudentTurns: [] };
-const answered = { ...welcomed, currentStudentTurns: ["I would speak to the patient first."] };
+const answered = { done: false, evidence: [], currentStudentTurns: ["I would speak to the patient first."] };
 
 try {
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
@@ -78,7 +83,7 @@ try {
     CREATE POLICY own_update ON interview_sessions FOR UPDATE USING (auth.uid() = user_id);
     GRANT SELECT, INSERT, UPDATE ON interview_sessions TO authenticated;
     GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;`);
-  for (const file of ["20261022000003_medicine_credits.sql", "20261112000001_unanswered_interview_refunds.sql"]) {
+  for (const file of ["20261022000003_medicine_credits.sql", "20261112000001_short_interview_refunds.sql"]) {
     const sql = await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
     await db.exec(sql);
     await db.exec(sql);
@@ -89,52 +94,60 @@ try {
   await db.query("INSERT INTO medicine_credit_balances(user_id,credits) VALUES($1,20)", [student]);
   await db.query("INSERT INTO credits_balance(user_id,credits) VALUES($1,10)", [student]);
 
-  // What counts as answered: a recorded answer or a deliberate skip, never Clara's own lines.
-  const answeredFn = async (state) => (await one("SELECT interview_was_answered($1::jsonb) AS a", [state === null ? null : JSON.stringify(state)])).a;
-  eq(await answeredFn(null), false);
-  eq(await answeredFn(welcomed), false);
-  eq(await answeredFn({ ...welcomed, currentStudentTurns: ["  "] }), false);
-  eq(await answeredFn(answered), true);
-  eq(await answeredFn({ ...welcomed, evidence: [{ studentAnswer: "", completionReason: "time_up", skipped: false }] }), false);
-  eq(await answeredFn({ ...welcomed, evidence: [{ studentAnswer: "", skipped: true }] }), true);
-  eq(await answeredFn({ ...welcomed, evidence: [{ studentAnswer: "Benefits and risks." }] }), true);
-  eq(await answeredFn({ evidence: "broken", currentStudentTurns: 7 }), false);
+  // The start time is set once, by the server's first write; browsers cannot set or change it.
+  await as("authenticated", student);
+  const forged = (await one("INSERT INTO interview_sessions(session_reference,user_id,interview_type,engine_started_at) VALUES('F1',$1,'11-plus',now()) RETURNING id, engine_started_at", [student]));
+  eq(forged.engine_started_at, null);
+  await as("service_role");
+  await brain(forged.id);
+  const stamped = (await one("SELECT engine_started_at FROM interview_sessions WHERE id=$1", [forged.id])).engine_started_at;
+  assert.ok(stamped instanceof Date); checks++;
+  await brain(forged.id, answered);
+  eq((await one("SELECT engine_started_at FROM interview_sessions WHERE id=$1", [forged.id])).engine_started_at, stamped);
+  await as("authenticated", student);
+  await db.query("UPDATE interview_sessions SET engine_started_at=now()+interval '1 hour', last_activity_at=now() WHERE id=$1", [forged.id]);
+  await as("service_role");
+  eq((await one("SELECT engine_started_at FROM interview_sessions WHERE id=$1", [forged.id])).engine_started_at, stamped);
+  await end(forged.id, "abandoned");
 
-  // Medicine: ending after the welcome but before any answer returns the credit once.
-  const mini = await newSession("medicine-ethics-practice");
-  eq((await charge(mini, 1)).balance, 19);
-  await brain(mini, welcomed);
-  await end(mini, "completed");
+  // Medicine: ending within the first 15 seconds returns the credit once, answered or not.
+  const quick = await newSession("medicine-ethics-practice");
+  eq((await charge(quick, 1)).balance, 19);
+  await brain(quick);
+  await startedAgo(quick, 8);
+  await end(quick, "completed");
   eq(await medicineBalance(student), 20);
-  eq((await one("SELECT note FROM medicine_credit_ledger WHERE session_id=$1 AND reason='refund'", [mini])).note,
-    "Returned automatically: the interview ended before any answer was given");
-  eq((await charge(mini, 1)).reason, "closed");
+  eq((await one("SELECT note FROM medicine_credit_ledger WHERE session_id=$1 AND reason='refund'", [quick])).note,
+    "Returned automatically: the interview ended within its first 15 seconds");
+  eq((await charge(quick, 1)).reason, "closed");
+  const quickAnswer = await newSession("medicine-data-practice");
+  await charge(quickAnswer, 1);
+  await brain(quickAnswer, answered);
+  await end(quickAnswer, "completed");
+  eq(await medicineBalance(student), 20);
 
-  // Medicine: a station that ran out of time with nothing said is refunded; an answer keeps the charge.
-  const silent = await newSession("medicine-data-practice");
-  await charge(silent, 1);
-  await brain(silent, { ...welcomed, evidence: [{ studentAnswer: "", completionReason: "time_up", skipped: false }] });
-  await end(silent, "completed");
+  // A few seconds' grace for the end request to arrive; after that the charge stands, even with no answer.
+  const graced = await newSession("medicine-ethics-practice");
+  await charge(graced, 1);
+  await brain(graced);
+  await startedAgo(graced, 18);
+  await end(graced, "completed");
   eq(await medicineBalance(student), 20);
-  const real = await newSession("medicine-mmi-practice");
-  eq((await charge(real, 6)).balance, 14);
-  await brain(real, answered);
-  await end(real, "completed");
+  const late = await newSession("medicine-mmi-practice");
+  eq((await charge(late, 6)).balance, 14);
+  await brain(late);
+  await startedAgo(late, 25);
+  await end(late, "abandoned");
   eq(await medicineBalance(student), 14);
-  const skipped = await newSession("medicine-ethics-practice");
-  await charge(skipped, 1);
-  await brain(skipped, { ...welcomed, evidence: [{ studentAnswer: "", skipped: true }] });
-  await end(skipped, "abandoned");
-  eq(await medicineBalance(student), 13);
 
-  // Medicine: the original rule still holds for a session that never reached Clara.
+  // Medicine: a session that never reached Clara is still refunded.
   const unstarted = await newSession("medicine-roleplay-practice");
   await charge(unstarted, 1);
   await end(unstarted, "error");
-  eq(await medicineBalance(student), 13);
+  eq(await medicineBalance(student), 14);
   eq((await one("SELECT note FROM medicine_credit_ledger WHERE session_id=$1 AND reason='refund'", [unstarted])).note,
     "Returned automatically: the interview ended before it started");
-  eq((await one("SELECT count(*)::int AS n FROM medicine_credit_ledger WHERE reason='refund'")).n, 3);
+  eq((await one("SELECT count(*)::int AS n FROM medicine_credit_ledger WHERE reason='refund'")).n, 4);
 
   // 11+: consume_credit records each successful charge; a failed charge records nothing.
   eq(await consume(3), true);
@@ -142,10 +155,10 @@ try {
   eq(await consume(50), false);
   eq((await db.query("SELECT amount, session_id FROM school_credit_charges WHERE user_id=$1", [student])).rows, [{ amount: 3, session_id: null }]);
 
-  // 11+: the next session takes the charge; ending before any answer returns it once.
+  // 11+: the next session takes the charge; ending within 15 seconds returns it once.
   const school = await newSession("11-plus");
   eq((await one("SELECT session_id FROM school_credit_charges WHERE user_id=$1", [student])).session_id, school);
-  await brain(school, welcomed);
+  await brain(school);
   await end(school, "completed");
   eq(await schoolBalance(student), 10);
   await as("authenticated", student);
@@ -154,7 +167,8 @@ try {
   await as("service_role");
   eq(await schoolBalance(student), 10);
 
-  // 11+: a session that never reached Clara hands the charge to the retry; an answered retry keeps it.
+  // 11+: a session that never reached Clara hands the charge to the retry; a retry that runs past
+  // 15 seconds keeps it, even with nothing answered.
   eq(await consume(2), true);
   const failed = await newSession("maths-interview");
   await end(failed, "error");
@@ -162,31 +176,28 @@ try {
   eq(await schoolBalance(student), 8);
   const retry = await newSession("maths-interview");
   eq((await one("SELECT session_id FROM school_credit_charges WHERE amount=2")).session_id, retry);
-  await brain(retry, answered);
+  await brain(retry);
+  await startedAgo(retry, 40);
   await end(retry, "completed");
   eq(await schoolBalance(student), 8);
 
-  // 11+: a free session after an answered one takes no charge, and Medicine sessions never take 11+ charges.
-  const free = await newSession("chat-with-clara");
-  eq((await one("SELECT count(*)::int AS n FROM school_credit_charges WHERE session_id=$1", [free])).n, 0);
+  // 11+: Medicine sessions never take 11+ charges, old charges are not attached, nor another account's.
   eq(await consume(1), true);
   const medicine = await newSession("medicine-ethics-practice");
   eq((await one("SELECT count(*)::int AS n FROM school_credit_charges WHERE session_id=$1", [medicine])).n, 0);
-  // Charges older than two hours are not attached to a new session.
   await db.query("UPDATE school_credit_charges SET created_at=now()-interval '3 hours' WHERE amount=1");
-  const late = await newSession("logic-puzzles");
-  eq((await one("SELECT count(*)::int AS n FROM school_credit_charges WHERE session_id=$1", [late])).n, 0);
-  // Another account's session never takes this account's charge.
+  const stale = await newSession("logic-puzzles");
+  eq((await one("SELECT count(*)::int AS n FROM school_credit_charges WHERE session_id=$1", [stale])).n, 0);
   await db.query("UPDATE school_credit_charges SET created_at=now() WHERE amount=1");
   const theirs = await newSession("11-plus", other);
   eq((await one("SELECT count(*)::int AS n FROM school_credit_charges WHERE session_id=$1", [theirs])).n, 0);
 
-  // Browsers read only their own charges and cannot write them or call the check directly.
+  // Browsers read only their own charges and cannot write them or call the rule directly.
   await as("authenticated", student);
   eq((await db.query("SELECT amount FROM school_credit_charges ORDER BY id")).rows.map((r) => r.amount), [3, 2, 1]);
   await reject(() => db.query("INSERT INTO school_credit_charges(user_id,amount) VALUES($1,5)", [student]), /permission denied/);
   await reject(() => db.query("UPDATE school_credit_charges SET refunded_at=NULL"), /permission denied/);
-  await reject(() => db.query("SELECT interview_was_answered('{}'::jsonb)"), /permission denied/);
+  await reject(() => db.query("SELECT interview_refund_due(NULL, now())"), /permission denied/);
   await as("authenticated", other);
   eq((await db.query("SELECT * FROM school_credit_charges")).rows.length, 0);
   await as("anon");
@@ -194,7 +205,7 @@ try {
   await reject(() => db.query("SELECT consume_credit(1)"), /Not authenticated|permission denied/);
   await as("authenticated", admin);
   eq((await db.query("SELECT * FROM school_credit_charges")).rows.length, 3);
-  console.log(`PASS: ${checks} refund checks: unanswered Medicine and 11+ interviews refunded once, answers and skips keep the charge, 11+ charges follow retries, private and repeatable.`);
+  console.log(`PASS: ${checks} refund checks: interviews that never reach Clara or end within 15 seconds are refunded once on both sites, later ones keep the charge, the start time is server-only, 11+ charges follow retries, private and repeatable.`);
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

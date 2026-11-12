@@ -1,49 +1,57 @@
--- An interview that ends before the candidate has answered anything returns its credits
--- automatically, on both sites.
+-- Interviews that end within their first 15 seconds return their credits automatically, on both
+-- sites. The clock starts when Clara starts: the interview brain's first write to the session.
 --
 -- Medicine: charges already belong to a session (charge_medicine_session). The automatic refund,
 -- which used to cover only sessions that ended before Clara spoke, now also covers sessions that
--- ended before any answer was recorded.
+-- ended within 15 seconds of her starting.
 --
 -- 11+: credits are taken in the browser (consume_credit) before the session row exists. Each
 -- charge is now recorded and attached to the next interview session the account opens, so it can
 -- be returned the same way. A charge whose session never reached Clara is detached again, so
 -- retrying the same interview uses it instead of being free or charged twice.
 --
--- "Answered" means a recorded answer or a deliberate skip. Ending at the welcome, during reading
--- time or after only hearing the brief is refunded; sitting through a station silently until the
--- clock runs out is refunded too, because nothing was answered.
+-- The rule the candidate sees is 15 seconds. The server allows 20, because the end request
+-- arrives a few seconds after the candidate presses End (the call is closed first).
 
-CREATE OR REPLACE FUNCTION public.interview_was_answered(p_state jsonb)
-RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $$
-  SELECT CASE
-    WHEN p_state IS NULL OR jsonb_typeof(p_state) <> 'object' THEN false
-    ELSE
-      (CASE WHEN jsonb_typeof(p_state->'currentStudentTurns') = 'array' THEN EXISTS (
-         SELECT 1 FROM jsonb_array_elements(p_state->'currentStudentTurns') t
-         WHERE jsonb_typeof(t) = 'string' AND btrim(t #>> '{}') <> '')
-       ELSE false END)
-      OR
-      (CASE WHEN jsonb_typeof(p_state->'evidence') = 'array' THEN EXISTS (
-         SELECT 1 FROM jsonb_array_elements(p_state->'evidence') e
-         WHERE jsonb_typeof(e) = 'object' AND (
-           btrim(coalesce(e->>'studentAnswer', '')) <> ''
-           OR e->>'skipped' = 'true'
-           OR e->>'outcome' = 'skipped'
-           OR e->>'completionReason' = 'skipped'))
-       ELSE false END)
-  END
+ALTER TABLE public.interview_sessions ADD COLUMN IF NOT EXISTS engine_started_at timestamptz;
+
+-- When the interview brain first writes the session, record the time. Browsers cannot set it.
+CREATE OR REPLACE FUNCTION public.stamp_interview_engine_start()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF current_user IN ('anon', 'authenticated') THEN NEW.engine_started_at := NULL; END IF;
+    RETURN NEW;
+  END IF;
+  IF current_user IN ('anon', 'authenticated') THEN
+    NEW.engine_started_at := OLD.engine_started_at;
+  ELSIF OLD.engine_state IS NULL AND NEW.engine_state IS NOT NULL AND OLD.engine_started_at IS NULL THEN
+    NEW.engine_started_at := now();
+  END IF;
+  RETURN NEW;
+END;
 $$;
-REVOKE ALL ON FUNCTION public.interview_was_answered(jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.interview_was_answered(jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.stamp_interview_engine_start() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS stamp_interview_engine_start ON public.interview_sessions;
+CREATE TRIGGER stamp_interview_engine_start BEFORE INSERT OR UPDATE ON public.interview_sessions
+  FOR EACH ROW EXECUTE FUNCTION public.stamp_interview_engine_start();
 
--- Medicine: refund a charged session that ends before Clara speaks or before any answer.
+-- Clara never started, or the interview ended within its first 15 seconds (20 on the server).
+CREATE OR REPLACE FUNCTION public.interview_refund_due(p_engine_state jsonb, p_engine_started_at timestamptz)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+  SELECT p_engine_state IS NULL
+    OR (p_engine_started_at IS NOT NULL AND now() - p_engine_started_at <= interval '20 seconds')
+$$;
+REVOKE ALL ON FUNCTION public.interview_refund_due(jsonb, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.interview_refund_due(jsonb, timestamptz) TO service_role;
+
+-- Medicine: refund a charged session that ends before Clara speaks or within its first 15 seconds.
 CREATE OR REPLACE FUNCTION public.refund_unstarted_medicine_session()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_charge public.medicine_credit_ledger%ROWTYPE; v_balance integer;
 BEGIN
   IF OLD.status <> 'active' OR NEW.status = 'active' THEN RETURN NEW; END IF;
-  IF public.interview_was_answered(NEW.engine_state) THEN RETURN NEW; END IF;
+  IF NOT public.interview_refund_due(NEW.engine_state, NEW.engine_started_at) THEN RETURN NEW; END IF;
   SELECT * INTO v_charge FROM public.medicine_credit_ledger
     WHERE session_id = NEW.id AND reason = 'interview' AND refunded_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RETURN NEW; END IF;
@@ -55,7 +63,7 @@ BEGIN
     VALUES (v_charge.user_id, -v_charge.delta, 'refund', v_balance, NEW.id, v_charge.interview_type,
       CASE WHEN NEW.engine_state IS NULL
         THEN 'Returned automatically: the interview ended before it started'
-        ELSE 'Returned automatically: the interview ended before any answer was given' END);
+        ELSE 'Returned automatically: the interview ended within its first 15 seconds' END);
   RETURN NEW;
 END;
 $$;
@@ -142,7 +150,7 @@ CREATE TRIGGER attach_school_credit_charge AFTER INSERT ON public.interview_sess
   FOR EACH ROW EXECUTE FUNCTION public.attach_school_credit_charge();
 
 -- When an 11+ session ends: a charge whose session never reached Clara waits for the retry;
--- one whose session ended before any answer goes back to the balance once.
+-- one whose session ended within its first 15 seconds goes back to the balance once.
 CREATE OR REPLACE FUNCTION public.settle_school_credit_charge()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_charge public.school_credit_charges%ROWTYPE;
@@ -155,11 +163,11 @@ BEGIN
     UPDATE public.school_credit_charges SET session_id = NULL WHERE id = v_charge.id;
     RETURN NEW;
   END IF;
-  IF public.interview_was_answered(NEW.engine_state) THEN RETURN NEW; END IF;
+  IF NOT public.interview_refund_due(NEW.engine_state, NEW.engine_started_at) THEN RETURN NEW; END IF;
   INSERT INTO public.credits_balance AS b (user_id, credits) VALUES (v_charge.user_id, v_charge.amount)
     ON CONFLICT (user_id) DO UPDATE SET credits = b.credits + EXCLUDED.credits, updated_at = now();
   UPDATE public.school_credit_charges
-    SET refunded_at = now(), note = 'Returned automatically: the interview ended before any answer was given'
+    SET refunded_at = now(), note = 'Returned automatically: the interview ended within its first 15 seconds'
     WHERE id = v_charge.id;
   RETURN NEW;
 END;
