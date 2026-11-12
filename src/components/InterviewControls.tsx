@@ -25,6 +25,8 @@ interface InterviewControlsProps {
   /** Overrides "Start Interview", e.g. "Rejoin interview" for an interview already under way. */
   startLabel?: string;
   startHint?: string;
+  /** What ending now means, shown in the confirmation (feedback, or credits returned). */
+  endConfirmText?: string;
 }
 
 /**
@@ -43,6 +45,7 @@ export const InterviewControls: React.FC<InterviewControlsProps> = ({
   onSwitchTopic,
   startLabel,
   startHint,
+  endConfirmText = 'Are you sure you want to end the interview now? We will stop the call and start generating your feedback.',
 }) => {
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSkipping, setIsSkipping] = React.useState(false);
@@ -118,7 +121,7 @@ export const InterviewControls: React.FC<InterviewControlsProps> = ({
               <AlertDialogHeader>
                 <AlertDialogTitle className="text-lg">End interview?</AlertDialogTitle>
                 <AlertDialogDescription className="text-sm leading-relaxed">
-                  Are you sure you want to end the interview now? We will stop the call and start generating your feedback.
+                  {endConfirmText}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="flex-col space-y-2 sm:flex-row sm:space-y-0 sm:space-x-2">

@@ -130,6 +130,23 @@ describe("Alternative 11+ voice reliability", () => {
       "My first reasoning.",
     );
   });
+  it("ignores speech until Clara has finished her opening line, in this interview too", async () => {
+    mocks.brain.mockResolvedValue(response());
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    const mic = mocks.micStart.mock.calls[0][0] as { onSegmentFinal: (t: string) => void; onTurnEnd: () => void };
+    expect(session.micHold).toBe(true);
+    act(() => { mic.onSegmentFinal("Hello, can you hear me?"); mic.onTurnEnd(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(mocks.brain.mock.calls.filter(([b]) => b.action === "answer")).toHaveLength(0);
+    // Clara's short line is estimated to have finished, and two seconds have passed.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(session.micHold).toBe(false);
+    act(() => { mic.onSegmentFinal("I would split it into three groups."); mic.onTurnEnd(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(mocks.brain.mock.calls.filter(([b]) => b.action === "answer").map(([b]) => b.studentText)).toEqual(["I would split it into three groups."]);
+  });
   it("stops after two retries instead of repeatedly billing failed calls", async () => {
     mocks.brain
       .mockResolvedValueOnce(response())

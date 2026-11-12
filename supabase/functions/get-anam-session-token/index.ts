@@ -254,13 +254,15 @@ serve(
       if (guestAllowed && currentSession) {
         const guestMinutes: Record<string, number> = {
           'medicine-mmi': 69, 'medicine-mmi-manchester': 45, 'medicine-mmi-practice': 41,
-          'medicine-ethics-practice': 7, 'medicine-roleplay-practice': 7,
-          'medicine-motivation-practice': 7, 'medicine-data-practice': 7,
+          // Mini interviews: a 6-minute station after the welcome, so the call allows 10 minutes.
+          'medicine-ethics-practice': 10, 'medicine-roleplay-practice': 10,
+          'medicine-motivation-practice': 10, 'medicine-data-practice': 10,
           'medicine-oxford-pilot': 36, 'medicine-cambridge-pilot': 36, 'medicine-imperial-pilot': 35,
           '11-plus': 30, 'logic-puzzles': 30, 'maths-interview': 20, 'current-affairs-interview': 20,
         };
-        // The guest browser cannot turn a short station into a two-hour avatar session.
-        personaConfig.maxSessionLengthSeconds = Math.min(duration, (guestMinutes[currentSession.interview_type] || 7) * 60);
+        // The guest browser cannot turn a short station into a two-hour avatar session. The extra
+        // minute lets the page end the call itself with a clear "time's up" message.
+        personaConfig.maxSessionLengthSeconds = Math.min(duration, (guestMinutes[currentSession.interview_type] || 7) * 60 + 60);
       }
       // Anam's official "bring your own LLM" mode disables its built-in AI so the avatar only speaks
       // the text we send: set llmId="CUSTOMER_CLIENT_V1" and omit any systemPrompt.

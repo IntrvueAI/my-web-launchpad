@@ -19,6 +19,14 @@ export default function MedicineInfo({ faq = false }: { faq?: boolean }) {
       "Use the same sign-in details. Your account, saved interviews and credits use the existing service. You may need to sign in again on this domain; notes saved only in your browser stay on the device and address where you wrote them.",
     ],
     [
+      "How should I set up before an interview?",
+      "Find a quiet room, use headphones if you can, and check your microphone on the interview page before you start. Clara works out that you have finished when you stop talking, so say a whole answer in one go, or say \"let me think\" instead of going silent. Push to talk lets you hold a button while you speak if your room is noisy. The interview setup guide explains it all step by step.",
+    ],
+    [
+      "What happens if an interview ends before I answer?",
+      "If an interview ends before you have answered anything, for example the call drops at the start or you end it straight away, the credits come back automatically. If the connection drops part-way through, your answers are saved: rejoin from your dashboard within 15 minutes and Clara recaps where you were.",
+    ],
+    [
       "Can I use a keyboard?",
       "Yes. The interview room includes typed answers alongside microphone controls and a device check.",
     ],
@@ -52,6 +60,12 @@ export default function MedicineInfo({ faq = false }: { faq?: boolean }) {
               </section>
             ))}
           </div>
+          <a
+            className="mt-8 mr-6 inline-block font-semibold underline"
+            href="/interview-guide"
+          >
+            Read the interview setup guide →
+          </a>
           <a
             className="mt-8 inline-block font-semibold underline"
             href="/medicine/examples"

@@ -518,7 +518,8 @@ describe("Guest engine boundary", () => {
     });
     expect(response.status).toBe(200);
     const sent = JSON.parse(state.fetch.mock.calls[0][1].body).personaConfig;
-    expect(sent.maxSessionLengthSeconds).toBe(420);
+    // A mini interview's call allows its 10-minute limit plus a minute for the page to end it.
+    expect(sent.maxSessionLengthSeconds).toBe(660);
     expect(sent.llmId).toBe("CUSTOMER_CLIENT_V1");
     expect(sent.systemPrompt).toBeUndefined();
     expect(sent.avatarId).not.toBe("untrusted");

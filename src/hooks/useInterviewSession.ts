@@ -18,6 +18,8 @@ import { invokeEdgeFunction } from '@/lib/invokeEdgeFunction';
 import { withSessionRefresh } from '@/lib/edgeFunctionError';
 import { supabase } from '@/integrations/supabase/client';
 import { isPreviewFeatureOn, serverPreviewFeatures } from '@/lib/previewFeatures';
+import { ClaraVoice, OPENING_HOLD_MAX_MS, OPENING_HOLD_MIN_MS, answerPauseMs, isBackchannel } from '@/lib/claraVoice';
+import { looksLikeEcho } from '@/lib/callQuality';
 
 // Types for the interview session
 type SessionStatus = 'idle' | 'connecting' | 'connected' | 'streaming' | 'error';
@@ -27,6 +29,14 @@ type SessionStatus = 'idle' | 'connecting' | 'connected' | 'streaming' | 'error'
 const COALESCE_MS = 650;
 /** Preview 'thinking-pause': silence needed before an answer is sent, so a candidate can add to it. */
 export const THINKING_PAUSE_MS = 3000;
+/** Speech that arrives this long after the candidate muted their microphone is not an answer. */
+const MUTED_GRACE_MS = 1500;
+/** Clara's voice above this level (0-128 scale) counts as speaking. */
+const CLARA_LOUD_RMS = 6;
+
+/** Why the microphone is muted: the candidate's own choice, push to talk, or typing answers. */
+export type MicMuteReason = 'user' | 'push_to_talk' | 'typing';
+type PendingSpeech = { text: string; overClara: boolean; typed?: boolean };
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -67,7 +77,15 @@ interface UseInterviewSessionReturn {
   connectionHealth: 'good' | 'poor' | 'offline';
   startInterview: (userId: string, opts?: StartOptions) => Promise<void>;
   stopInterview: () => Promise<string | null>;
-  setMicMuted: (muted: boolean) => void;
+  setMicMuted: (muted: boolean, reason?: MicMuteReason) => void;
+  /** The microphone is closed while Clara gives her opening line (every interview). */
+  micHold: boolean;
+  /** Clara is speaking right now (from her audio level, or an estimate). */
+  claraSpeaking: boolean;
+  /** Why a finished interview ended; null while it is running. */
+  endReason: NonNullable<BrainResponse['uiState']['endReason']> | null;
+  /** The candidate has answered or skipped at least one question in this interview. */
+  answered: boolean;
   /** While true, Deepgram's own turn-end (VAD) is ignored — only flushPushToTalkTurn() submits. */
   setPushToTalkMode: (active: boolean) => void;
   /** Called on push-to-talk release: submits whatever's been said as ONE turn. */
@@ -161,13 +179,30 @@ export const useInterviewSession = (
   // Buffer of student utterances waiting to go to the brain. If the child speaks while Clara is still
   // talking or the brain is mid-turn, we DON'T drop it (that felt like she "gave up") — we queue it
   // and coalesce close-together bursts into one answer so a mid-thought pause doesn't fragment the turn.
-  const pendingStudentRef = useRef<string[]>([]);
+  const pendingStudentRef = useRef<PendingSpeech[]>([]);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushRef = useRef<() => void>(() => {});
   // While push-to-talk is the active input mode, the button is the turn boundary — a mid-answer
   // pause must NOT auto-flush to the brain (that's Clara "cutting in" before they're done). See
   // setPushToTalkMode / flushPushToTalkTurn, called from the component on hold-start/release.
   const pushToTalkModeRef = useRef(false);
+
+  // Clara's real speaking state (see lib/claraVoice.ts). It keeps the microphone closed while she
+  // introduces herself, holds a second reply until she has finished the first, and spaces two of
+  // her lines apart, so she never answers twice in quick succession.
+  const voiceRef = useRef(new ClaraVoice());
+  const voiceLoopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const meterRef = useRef<{ context: AudioContext; analyser: AnalyserNode; data: Uint8Array<ArrayBuffer> } | null>(null);
+  const [claraSpeaking, setClaraSpeaking] = useState(false);
+  const claraSpeakingRef = useRef(false);
+  // Every interview opens with the microphone closed until Clara's first line has finished.
+  const micHoldRef = useRef(false);
+  const [micHold, setMicHold] = useState(false);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openingLineAtRef = useRef<number | null>(null);
+  // What the page wants the microphone to be; applied once the opening hold ends.
+  const micWantRef = useRef<{ muted: boolean; reason: MicMuteReason }>({ muted: false, reason: 'user' });
+  const mutedSinceRef = useRef<number | null>(null);
 
   // Session logging and health monitoring
   const sessionLogger = useInterviewSessionLogger();
@@ -181,13 +216,28 @@ export const useInterviewSession = (
     setChatHistory((prev) => [...prev, { role, content: content.trim(), timestamp: new Date() }]);
   }, []);
 
+  /** Wait until Clara has finished her current line and a short gap has passed (at most 15s). */
+  const waitForFloor = useCallback(async (session: string | null) => {
+    const startedAt = Date.now();
+    for (;;) {
+      const wait = voiceRef.current.waitBeforeNextLine(Date.now());
+      if (wait <= 0 || Date.now() - startedAt > 15_000 || session !== sessionRefRef.current) return;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 250)));
+    }
+  }, []);
+
   /** Speak a brain line through the avatar and record it. */
   const speak = useCallback(async (say: string) => {
     const client = clientRef.current;
     const speakingSession = sessionRefRef.current;
     if (!client || !say?.trim()) return;
+    // Never start a new line over the previous one, or straight after it.
+    await waitForFloor(speakingSession);
+    if (speakingSession !== sessionRefRef.current || client !== clientRef.current) return;
     latestResponseRef.current = say;
     logDebug({ source: 'anam', kind: 'request', label: 'client.talk()', detail: say });
+    voiceRef.current.spoke(say, Date.now());
+    if (micHoldRef.current && openingLineAtRef.current === null) openingLineAtRef.current = Date.now();
     try {
       await client.talk(say);
     } catch (err) {
@@ -198,7 +248,7 @@ export const useInterviewSession = (
       logDebug({ source: 'anam', kind: 'error', label: 'client.talk() failed', detail: (err as Error)?.message || String(err) });
     }
     if (speakingSession === sessionRefRef.current && client === clientRef.current) pushTranscript('assistant', say);
-  }, [pushTranscript]);
+  }, [pushTranscript, waitForFloor]);
 
   /** Run one brain turn and speak the result. Serialised via brainBusyRef. */
   const runBrainTurn = useCallback(async (
@@ -215,7 +265,7 @@ export const useInterviewSession = (
       payload = { ...payload, expectedQuestionIndex: payload.expectedQuestionIndex ?? uiStateRef.current?.questionIndex };
       // Preserve speech that arrived before the bell with the station it belongs to.
       if (pendingStudentRef.current.length) {
-        payload.studentText = [payload.studentText, ...pendingStudentRef.current].filter(Boolean).join(' ');
+        payload.studentText = [payload.studentText, ...pendingStudentRef.current.map((p) => p.text)].filter(Boolean).join(' ');
         pendingStudentRef.current = [];
       }
     }
@@ -332,9 +382,24 @@ export const useInterviewSession = (
       void runBrainTurn(retry.action,retry.payload);
       return;
     }
-    const buffered = pendingStudentRef.current.join(' ').replace(/\s+/g, ' ').trim();
-    if (!buffered) return;
+    if (!pendingStudentRef.current.length) return;
+    // Speech while Clara is still saying her last line is sent once she has finished, so she never
+    // answers twice in quick succession. A typed answer is deliberate and goes now; her reply still
+    // waits for her to finish (see speak()).
+    if (pendingStudentRef.current.some((p) => !p.typed) && voiceRef.current.isSpeaking(Date.now())) {
+      flushTimerRef.current = setTimeout(() => flushRef.current(), 250);
+      return;
+    }
+    // "Okay", "yeah" or "mm" said over Clara is not an answer on its own. Anything said after she
+    // finished is sent together with it.
+    const entries = pendingStudentRef.current;
+    const kept = entries.some((p) => !p.overClara) ? entries : entries.filter((p) => !isBackchannel(p.text));
     pendingStudentRef.current = [];
+    const buffered = kept.map((p) => p.text).join(' ').replace(/\s+/g, ' ').trim();
+    if (!buffered) {
+      logDebug({ source: 'brain', kind: 'info', label: 'Ignored a short acknowledgement said over Clara', detail: entries });
+      return;
+    }
     runBrainTurn('answer', { studentText: buffered });
   }, [runBrainTurn]);
 
@@ -355,7 +420,9 @@ export const useInterviewSession = (
         // Cara 3, the implicit default). Same per-minute pricing — model choice doesn't affect it.
         avatarModel: "cara-4",
         voiceId: "04965b9e-ff4c-4b54-a4dc-fba6e458c760",
-        maxSessionLengthSeconds: interviewType.duration * 60,
+        // A minute beyond the page's own limit, so the page ends the call with a clear "time's up"
+        // message instead of the avatar service hanging up first and looking like a dropped line.
+        maxSessionLengthSeconds: (interviewType.sessionLimitMinutes ?? interviewType.duration) * 60 + 60,
       };
 
       if (engineDriven) {
@@ -386,8 +453,28 @@ export const useInterviewSession = (
    * Handle the student finishing a turn (engine-driven only). Anam emits a USER
    * MESSAGE_STREAM_EVENT_RECEIVED with endOfSpeech=true; we forward the utterance to the brain.
    */
-  const handleStudentTurn = useCallback((text: string) => {
+  const handleStudentTurn = useCallback((text: string, source: 'speech' | 'typed' = 'speech') => {
     if (!text?.trim() || !startedRef.current) return;
+    if (source === 'speech') {
+      // The microphone is closed while Clara gives her opening line; nothing heard then is an answer.
+      if (micHoldRef.current) {
+        logDebug({ source: 'anam', kind: 'info', label: 'Ignored speech during the opening', detail: text });
+        return;
+      }
+      // Speech arriving well after the candidate muted is not theirs to answer.
+      const mutedSince = mutedSinceRef.current;
+      if (mutedSince !== null && Date.now() - mutedSince > MUTED_GRACE_MS) {
+        logDebug({ source: 'anam', kind: 'info', label: 'Ignored speech while the microphone was muted', detail: text });
+        void sessionLogger.logEvent('speech_while_muted', 'Speech arrived while the microphone was muted and was ignored', 'warn', { words: text.trim().split(/\s+/).length }).catch(() => {});
+        return;
+      }
+    }
+    const overClara = brainBusyRef.current || voiceRef.current.isSpeaking(Date.now());
+    // Clara's own words coming back through the speakers are not an answer.
+    if (source === 'speech' && overClara && looksLikeEcho(text, latestResponseRef.current)) {
+      logDebug({ source: 'anam', kind: 'info', label: "Ignored Clara's own voice picked up by the microphone", detail: text });
+      return;
+    }
     // Preview 'silent-reading': no answers while the station's reading time is running.
     if (stationPhaseRef.current === 'prep' && !asksToClarifyTask(text) && isPreviewFeatureOn('silent-reading')) {
       toast({ title: 'Reading time', description: "Answers open when the clock reaches zero, or select I'm ready to begin now." });
@@ -397,15 +484,95 @@ export const useInterviewSession = (
     pushTranscript('user', text);
     // Queue it rather than firing immediately: if Clara/the brain is mid-turn this is picked up when
     // she finishes (never dropped); otherwise we wait a beat to coalesce any follow-on burst.
-    pendingStudentRef.current.push(text.trim());
+    pendingStudentRef.current.push({ text: text.trim(), overClara: source === 'speech' && overClara, typed: source === 'typed' });
     if (brainBusyRef.current) return;
     // In push-to-talk mode, don't auto-flush on a pause — wait for the explicit release flush.
-    if (pushToTalkModeRef.current) return;
+    if (pushToTalkModeRef.current && source === 'speech') return;
     if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
-    const pause = isPreviewFeatureOn('thinking-pause') ? THINKING_PAUSE_MS : COALESCE_MS;
+    // A sentence that sounds unfinished ("…and", "um") gets longer to continue before it is sent.
+    const basePause = isPreviewFeatureOn('thinking-pause') ? THINKING_PAUSE_MS : COALESCE_MS;
+    const pause = source === 'typed' ? basePause : answerPauseMs(text, basePause);
     if (pause > COALESCE_MS) setAwaitingSend(true);
     flushTimerRef.current = setTimeout(() => flushRef.current(), pause);
-  }, [pushTranscript, beginResponse, toast]);
+  }, [pushTranscript, beginResponse, toast, sessionLogger]);
+
+  /** Apply the page's microphone choice to the avatar, unless the opening hold is closing it. */
+  const applyMic = useCallback(() => {
+    const client = clientRef.current;
+    if (!client) return;
+    const muted = micHoldRef.current || micWantRef.current.muted;
+    try {
+      if (muted) client.muteInputAudio();
+      else client.unmuteInputAudio();
+    } catch (err) {
+      console.error('Failed to toggle microphone:', err);
+    }
+  }, []);
+
+  /** End the opening hold: the microphone follows the page's choice from now on. */
+  const releaseMicHold = useCallback(() => {
+    if (holdTimerRef.current) { clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
+    if (!micHoldRef.current) return;
+    micHoldRef.current = false;
+    setMicHold(false);
+    applyMic();
+    logDebug({ source: 'anam', kind: 'info', label: 'Microphone opened after the opening line', detail: micWantRef.current });
+  }, [applyMic]);
+
+  /** Read Clara's voice level, track when she is speaking and end the opening hold when she finishes. */
+  const startVoiceLoop = useCallback(() => {
+    if (voiceLoopRef.current) clearInterval(voiceLoopRef.current);
+    voiceLoopRef.current = setInterval(() => {
+      const now = Date.now();
+      const voice = voiceRef.current;
+      const meter = meterRef.current;
+      if (meter) {
+        meter.analyser.getByteTimeDomainData(meter.data);
+        let sum = 0;
+        for (let i = 0; i < meter.data.length; i++) { const v = meter.data[i] - 128; sum += v * v; }
+        voice.level(Math.sqrt(sum / meter.data.length) > CLARA_LOUD_RMS, now);
+        // Interviews whose opening is spoken by the avatar service itself start the hold clock here.
+        if (micHoldRef.current && openingLineAtRef.current === null && !engineDriven && voice.isSpeaking(now)) openingLineAtRef.current = now;
+      }
+      const speaking = voice.isSpeaking(now);
+      if (speaking !== claraSpeakingRef.current) { claraSpeakingRef.current = speaking; setClaraSpeaking(speaking); }
+      const opened = openingLineAtRef.current;
+      if (micHoldRef.current && opened !== null && !speaking && !brainBusyRef.current && now - opened >= OPENING_HOLD_MIN_MS) releaseMicHold();
+    }, 150);
+  }, [engineDriven, releaseMicHold]);
+
+  const stopVoiceLoop = useCallback(() => {
+    if (voiceLoopRef.current) { clearInterval(voiceLoopRef.current); voiceLoopRef.current = null; }
+    if (holdTimerRef.current) { clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
+    const meter = meterRef.current;
+    meterRef.current = null;
+    if (meter) void meter.context.close().catch(() => {});
+    voiceRef.current.detach();
+    voiceRef.current = new ClaraVoice();
+    micHoldRef.current = false;
+    openingLineAtRef.current = null;
+    claraSpeakingRef.current = false;
+    setMicHold(false);
+    setClaraSpeaking(false);
+  }, []);
+
+  /** Measure Clara's voice from the avatar's audio stream (only on this device). */
+  const attachVoiceMeter = useCallback((stream: MediaStream) => {
+    if (!stream.getAudioTracks().length) return;
+    try {
+      const old = meterRef.current;
+      if (old) void old.context.close().catch(() => {});
+      const context = new AudioContext();
+      void context.resume().catch(() => {});
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(stream).connect(analyser);
+      meterRef.current = { context, analyser, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) };
+    } catch (err) {
+      // Without a meter, Clara's speaking time is estimated from the length of each line.
+      logDebug({ source: 'anam', kind: 'error', label: "Could not measure Clara's voice; using estimates", detail: (err as Error)?.message || String(err) });
+    }
+  }, []);
 
   /**
    * Start the interview session.
@@ -442,6 +609,7 @@ export const useInterviewSession = (
       retryTurnRef.current = null;
       startedRef.current = false;
       startOptsRef.current = opts;
+      stopVoiceLoop();
 
       // Start session logging — for the engine path we MUST have the session_reference before the
       // first brain call. Stop here if the database cannot create an owned session.
@@ -471,6 +639,21 @@ export const useInterviewSession = (
       connectingClient = client;
       clientRef.current = client;
 
+      // Opening hold, in every interview: the microphone stays closed while Clara gives her opening
+      // line, so room noise or an early "hello" cannot interrupt her or count as an answer. It opens
+      // when she finishes (at least two seconds in), and never stays closed beyond the safety limit.
+      micHoldRef.current = true;
+      setMicHold(true);
+      openingLineAtRef.current = null;
+      applyMic();
+      // Interviews whose opening the avatar service speaks itself are only seen through the voice
+      // meter, so without one they fall back to a shorter limit.
+      holdTimerRef.current = setTimeout(() => releaseMicHold(), engineDriven ? OPENING_HOLD_MAX_MS : 12_000);
+      startVoiceLoop();
+      client.addListener(AnamEvent.AUDIO_STREAM_STARTED, (stream: MediaStream) => {
+        if (current() && clientRef.current === client) attachVoiceMeter(stream);
+      });
+
       // The microphone stream Anam listens to: used only on this device to check the level.
       client.addListener(AnamEvent.INPUT_AUDIO_STREAM_STARTED, (stream: MediaStream) => {
         if (current() && clientRef.current === client) setMicStream(stream);
@@ -496,7 +679,7 @@ export const useInterviewSession = (
             const id = msg?.id;
             if (role === 'user' && id && !processedUserIdsRef.current.has(id)) {
               processedUserIdsRef.current.add(id);
-              if (startedRef.current) handleStudentTurn((msg.content || '').trim());
+              if (startedRef.current) handleStudentTurn((msg.content || '').trim(), 'speech');
             }
           }
         }
@@ -530,6 +713,7 @@ export const useInterviewSession = (
         setIsStreaming(false);
         setIsThinking(false);
         setMicStream(null);
+        stopVoiceLoop();
         setSessionStatus('error');
         connectionHealth.stopMonitoring();
         void client.stopStreaming().catch(() => {});
@@ -572,6 +756,7 @@ export const useInterviewSession = (
       startedRef.current = false;
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
       if (connectingClient) void connectingClient.stopStreaming().catch(() => {});
+      stopVoiceLoop();
       connectionHealth.stopMonitoring();
       await sessionLogger.endSession('error');
       if (!mountedRef.current) return;
@@ -586,7 +771,7 @@ export const useInterviewSession = (
     } finally {
       startingRef.current = false;
     }
-  }, [videoRef, sessionLogger, connectionHealth, interviewType, engineDriven, runBrainTurn, handleStudentTurn]);
+  }, [videoRef, sessionLogger, connectionHealth, interviewType, engineDriven, runBrainTurn, handleStudentTurn, applyMic, releaseMicHold, startVoiceLoop, stopVoiceLoop, attachVoiceMeter]);
 
   /**
    * Submit a TYPED answer (type-mode). Engine path feeds it straight into the same turn pipeline
@@ -597,7 +782,7 @@ export const useInterviewSession = (
     const t = (text || '').trim();
     if (!t) return;
     if (engineDriven) {
-      handleStudentTurn(t);
+      handleStudentTurn(t, 'typed');
     } else {
       try {
         clientRef.current?.sendUserMessage(t);
@@ -671,6 +856,7 @@ export const useInterviewSession = (
   const stopInterview = useCallback(async (): Promise<string | null> => {
     setRejoinable(null);
     setMicStream(null);
+    stopVoiceLoop();
     generationRef.current += 1;
     sessionRefRef.current = null;
     setIsThinking(false);
@@ -732,7 +918,7 @@ export const useInterviewSession = (
       setError(errorMessage);
       return null;
     }
-  }, [sessionLogger, connectionHealth, engineDriven]);
+  }, [sessionLogger, connectionHealth, engineDriven, stopVoiceLoop]);
 
   // Monitor for potential timeouts or unresponsive sessions
   useEffect(() => {
@@ -761,6 +947,9 @@ export const useInterviewSession = (
       startedRef.current = false;
       controlsRef.current.clear();
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+      if (voiceLoopRef.current) clearInterval(voiceLoopRef.current);
+      if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+      void meterRef.current?.context.close().catch(() => {});
       if (clientRef.current) {
         clientRef.current.stopStreaming().catch(console.error);
       }
@@ -770,18 +959,21 @@ export const useInterviewSession = (
   }, []); // Empty dependency array - only run on unmount
 
   /**
-   * Mute or unmute the student's microphone on the live Anam session.
+   * Mute or unmute the student's microphone on the live Anam session. During the opening hold the
+   * choice is remembered and applied when Clara finishes her first line.
    */
-  const setMicMuted = useCallback((muted: boolean) => {
-    const client = clientRef.current;
-    if (!client) return;
-    try {
-      if (muted) client.muteInputAudio();
-      else client.unmuteInputAudio();
-    } catch (err) {
-      console.error('Failed to toggle microphone:', err);
+  const setMicMuted = useCallback((muted: boolean, reason: MicMuteReason = 'user') => {
+    const before = micWantRef.current;
+    micWantRef.current = { muted, reason };
+    // Push to talk mutes between holds; that is not the candidate switching their microphone off.
+    const userMuted = muted && reason !== 'push_to_talk';
+    const wasUserMuted = before.muted && before.reason !== 'push_to_talk';
+    mutedSinceRef.current = userMuted ? (wasUserMuted ? mutedSinceRef.current ?? Date.now() : Date.now()) : null;
+    if (reason === 'user' && before.muted !== muted && clientRef.current) {
+      void sessionLogger.logEvent(muted ? 'mic_muted' : 'mic_unmuted', muted ? 'Candidate muted the microphone' : 'Candidate unmuted the microphone').catch(() => {});
     }
-  }, []);
+    applyMic();
+  }, [applyMic, sessionLogger]);
 
   const setPushToTalkMode = useCallback((active: boolean) => {
     pushToTalkModeRef.current = active;
@@ -797,6 +989,7 @@ export const useInterviewSession = (
     const generation = generationRef.current;
     const current = () => mountedRef.current && generation === generationRef.current && client === clientRef.current;
     try {
+      voiceRef.current.spoke(latestResponseRef.current, Date.now());
       await client.talk(latestResponseRef.current);
       if (current()) setError(null);
     } catch {
@@ -834,6 +1027,10 @@ export const useInterviewSession = (
     startInterview,
     stopInterview,
     setMicMuted,
+    micHold,
+    claraSpeaking,
+    endReason: interviewComplete ? (brainUiState?.endReason ?? 'completed') : null,
+    answered: !!brainUiState?.answered,
     setPushToTalkMode,
     flushPushToTalkTurn,
     sendTypedMessage,

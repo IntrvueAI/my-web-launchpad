@@ -12,6 +12,7 @@ import { logDebug } from '@/interview/debug/debugBus';
 import { invokeEdgeFunction } from '@/lib/invokeEdgeFunction';
 import { logAppEvent } from '@/lib/appLogger';
 import { StationControlQueue } from '@/interview/engine/controlQueue';
+import { ClaraVoice, OPENING_HOLD_MAX_MS, OPENING_HOLD_MIN_MS } from '@/lib/claraVoice';
 
 type SessionStatus = 'idle' | 'connecting' | 'connected' | 'streaming' | 'error';
 
@@ -32,6 +33,8 @@ export interface StartOptions {
 }
 
 interface UseInterviewSessionV2Return {
+  /** The microphone is closed while Clara gives her opening line. */
+  micHold: boolean;
   isConnected: boolean;
   isStreaming: boolean;
   error: string | null;
@@ -109,6 +112,31 @@ export const useInterviewSessionV2 = (
   const peerAudioRef = useRef<{ ctx: AudioContext; raf: number } | null>(null);
   // Resolves the in-flight flushPushToTalkTurn()'s wait for Deepgram's finalize ack — see onFinalizeAck below.
   const finalizeAckRef = useRef<(() => void) | null>(null);
+  // Opening hold, as in every interview: nothing heard before Clara has finished her opening line
+  // (and at least two seconds have passed) counts as an answer. See lib/claraVoice.ts.
+  const voiceRef = useRef(new ClaraVoice());
+  const openingHoldRef = useRef(false);
+  const openingLineAtRef = useRef<number | null>(null);
+  const holdLoopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [micHold, setMicHold] = useState(false);
+  const endOpeningHold = useCallback(() => {
+    if (holdLoopRef.current) { clearInterval(holdLoopRef.current); holdLoopRef.current = null; }
+    openingHoldRef.current = false;
+    setMicHold(false);
+  }, []);
+  const beginOpeningHold = useCallback(() => {
+    voiceRef.current = new ClaraVoice();
+    openingHoldRef.current = true;
+    openingLineAtRef.current = null;
+    setMicHold(true);
+    const startedAt = Date.now();
+    if (holdLoopRef.current) clearInterval(holdLoopRef.current);
+    holdLoopRef.current = setInterval(() => {
+      const now = Date.now();
+      const opened = openingLineAtRef.current;
+      if (now - startedAt > OPENING_HOLD_MAX_MS || (opened !== null && now - opened >= OPENING_HOLD_MIN_MS && !voiceRef.current.isSpeaking(now))) endOpeningHold();
+    }, 150);
+  }, [endOpeningHold]);
 
   const sessionLogger = useInterviewSessionLogger();
   const { toast } = useToast();
@@ -126,6 +154,8 @@ export const useInterviewSessionV2 = (
     const speakingSession = sessionRefRef.current;
     if (!client || !say?.trim()) return;
     logDebug({ source: 'anam', kind: 'request', label: 'client.talk()', detail: say });
+    voiceRef.current.spoke(say, Date.now());
+    if (openingHoldRef.current && openingLineAtRef.current === null) openingLineAtRef.current = Date.now();
     try {
       await client.talk(say);
     } catch (err) {
@@ -250,8 +280,12 @@ export const useInterviewSessionV2 = (
   };
 
   /** A real turn just ended (Deepgram's own endpointing/utterance-end decided so) — flush it. */
-  const handleStudentTurn = useCallback((text: string) => {
+  const handleStudentTurn = useCallback((text: string, source: 'speech' | 'typed' = 'speech') => {
     if (!text?.trim() || !startedRef.current) return;
+    if (source === 'speech' && openingHoldRef.current) {
+      logDebug({ source: 'deepgram', kind: 'info', label: 'Ignored speech during the opening', detail: text });
+      return;
+    }
     pushTranscript('user', text);
     try { clientRef.current?.sendUserMessage(text); } catch { /* purely informational to Anam */ }
     pendingStudentRef.current.push(text.trim());
@@ -292,6 +326,7 @@ export const useInterviewSessionV2 = (
         sumSquares += v * v;
       }
       const rms = Math.sqrt(sumSquares / data.length);
+      voiceRef.current.level(rms > LOUD_RMS, Date.now());
       if (rms > LOUD_RMS) {
         quietSince = 0;
         if (!speaking) { speaking = true; deepgramMic.setPeerActive(true); }
@@ -314,7 +349,8 @@ export const useInterviewSessionV2 = (
       peerAudioRef.current = null;
     }
     deepgramMic.setPeerActive(false);
-  }, [deepgramMic]);
+    endOpeningHold();
+  }, [deepgramMic, endOpeningHold]);
 
   const startInterview = useCallback(async (userId: string, opts: StartOptions = {}) => {
     if (startingRef.current || clientRef.current) return;
@@ -358,6 +394,7 @@ export const useInterviewSessionV2 = (
       // Anam never touches the mic here — Deepgram (useDeepgramMic) does the listening instead.
       const client = createClient(sessionToken, { disableInputAudio: true });
       clientRef.current = client;
+      beginOpeningHold();
 
       client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, () => {
         lastMessageTimeRef.current = Date.now();
@@ -440,12 +477,12 @@ export const useInterviewSessionV2 = (
     } finally {
       startingRef.current = false;
     }
-  }, [videoRef, sessionLogger, connectionHealth, interviewType, runBrainTurn, handleStudentTurn, deepgramMic, startPeerAudioWatch, stopPeerAudioWatch]);
+  }, [videoRef, sessionLogger, connectionHealth, interviewType, runBrainTurn, handleStudentTurn, deepgramMic, startPeerAudioWatch, stopPeerAudioWatch, beginOpeningHold]);
 
   const sendTypedMessage = useCallback((text: string) => {
     const t = (text || '').trim();
     if (!t) return;
-    handleStudentTurn(t);
+    handleStudentTurn(t, 'typed');
   }, [handleStudentTurn]);
 
   const skipQuestion = useCallback(async () => {
@@ -554,6 +591,7 @@ export const useInterviewSessionV2 = (
         peerAudioRef.current.ctx.close().catch(() => {});
         peerAudioRef.current = null;
       }
+      if (holdLoopRef.current) clearInterval(holdLoopRef.current);
       if (clientRef.current) {
         clientRef.current.stopStreaming().catch(console.error);
       }
@@ -613,5 +651,6 @@ export const useInterviewSessionV2 = (
     switchTopic,
     brainUiState,
     interviewComplete,
+    micHold,
   };
 };

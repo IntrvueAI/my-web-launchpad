@@ -106,7 +106,8 @@ export const InterviewPlatformV2: React.FC<InterviewPlatformProps> = ({
     skipQuestion,
     switchTopic,
     brainUiState,
-    interviewComplete
+    interviewComplete,
+    micHold
   } = useInterviewSessionV2(videoRef, interviewType);
 
   useEffect(() => {
@@ -517,8 +518,14 @@ export const InterviewPlatformV2: React.FC<InterviewPlatformProps> = ({
                     </span>
                   )}
 
+                  {/* Opening hold: nothing heard counts until Clara has finished her first line. */}
+                  {isStreaming && micHold && (
+                    <span role="status" className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[90%] rounded-full bg-black/65 px-4 py-2 text-center text-sm font-semibold text-white">
+                      Clara is introducing herself. Your microphone opens when she finishes.
+                    </span>
+                  )}
                   {/* Live caption of what Deepgram currently hears — not in V1, this pipeline has it for free. */}
-                  {isStreaming && liveCaption && (
+                  {isStreaming && liveCaption && !micHold && (
                     <span className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[85%] rounded-full bg-black/60 px-4 py-2 text-xs text-white/90 truncate">
                       {liveCaption}
                     </span>

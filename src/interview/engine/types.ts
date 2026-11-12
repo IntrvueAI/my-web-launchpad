@@ -154,6 +154,10 @@ export interface BankQuestion {
  * One entry in the append-only evidence log. The feedback step scores from these instead of
  * re-parsing the raw transcript, and renders the "questions asked / skipped" review from them.
  */
+/** completed: every planned question was asked. time_up: the last station's clock ran out.
+ *  candidate: the candidate asked to stop. */
+export type InterviewEndReason = 'completed' | 'time_up' | 'candidate';
+
 export interface Evidence {
   index: number;          // 1-based order asked
   id: string;             // bank question id
@@ -267,6 +271,10 @@ export interface BrainResponse {
     roleplayPending?: boolean;
     /** A station brief is being read first; Clara invites the answer when reading time ends. */
     briefPending?: boolean;
+    /** Why a finished interview ended, so the page can say so plainly. Absent while running. */
+    endReason?: InterviewEndReason;
+    /** The candidate has answered or skipped a question. Until then, ending returns the credits. */
+    answered?: boolean;
   };
   /** Rejoining a session: the conversation so far, so the page can show it again. */
   transcript?: { role: 'user' | 'assistant'; content: string }[];

@@ -18,7 +18,24 @@ const mocks = vi.hoisted(() => ({
   logEvent: vi.fn(async () => {}),
   listeners: new Map<string, (...args: any[]) => void>(),
   create: vi.fn(),
+  mute: vi.fn(),
+  unmute: vi.fn(),
+  // Whether Clara is speaking, as the voice tracker would report it from her audio.
+  claraSpeaking: false,
 }));
+// Clara's real audio level is not available here, so the tests decide when she is speaking.
+vi.mock("@/lib/claraVoice", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/claraVoice")>();
+  class TestVoice {
+    spoke() {}
+    level() {}
+    detach() {}
+    isSpeaking() { return mocks.claraSpeaking; }
+    finishedAt() { return 0; }
+    waitBeforeNextLine() { return mocks.claraSpeaking ? 250 : 0; }
+  }
+  return { ...real, ClaraVoice: TestVoice };
+});
 vi.mock("@/api/interviewBrain", () => ({ brainTurn: mocks.brain }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth: { refreshSession: vi.fn(async () => ({ error: null })) } } }));
 vi.mock("@/lib/invokeEdgeFunction", () => ({
@@ -33,8 +50,8 @@ vi.mock("@anam-ai/js-sdk", () => ({
       addListener: (name: string, callback: (...args: any[]) => void) =>
         mocks.listeners.set(name, callback),
       streamToVideoElement: mocks.stream,
-      muteInputAudio: vi.fn(),
-      unmuteInputAudio: vi.fn(),
+      muteInputAudio: mocks.mute,
+      unmuteInputAudio: mocks.unmute,
     };
   },
 }));
@@ -43,6 +60,8 @@ vi.mock("@anam-ai/js-sdk/dist/module/types", () => ({
     MESSAGE_HISTORY_UPDATED: "history",
     SESSION_READY: "ready",
     CONNECTION_CLOSED: "closed",
+    AUDIO_STREAM_STARTED: "audio",
+    INPUT_AUDIO_STREAM_STARTED: "input",
   },
 }));
 vi.mock("../useInterviewSessionLogger", () => ({
@@ -120,6 +139,9 @@ describe("Live session control delivery", () => {
     mocks.end.mockClear();
     mocks.logEvent.mockReset().mockResolvedValue(undefined);
     mocks.create.mockClear();
+    mocks.mute.mockClear();
+    mocks.unmute.mockClear();
+    mocks.claraSpeaking = false;
     mocks.listeners.clear();
     mocks.start.mockReset().mockResolvedValue("session-one");
     node = document.createElement("div");
@@ -572,6 +594,148 @@ describe("Live session control delivery", () => {
     expect(transcript).toContain("Keep my work when logging is unavailable.");
     expect(session.isStreaming).toBe(false);
   });
+  // Speech as the avatar service reports it: the full history, with the newest user message.
+  let said = 0;
+  const hear = (text: string) => {
+    said += 1;
+    mocks.listeners.get("history")?.([{ id: `u${said}`, role: "user", content: text }]);
+  };
+  const timed = () => ({ ...response(0), uiState: { ...response(0).uiState, timingSeconds: { prep: 0, response: 300 } } });
+  const answers = () => mocks.brain.mock.calls.filter(([body]) => body.action === "answer").map(([body]) => body.studentText);
+
+  it("keeps the microphone closed while Clara gives her opening line, then opens it", async () => {
+    mocks.brain.mockResolvedValue(timed());
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    expect(session.micHold).toBe(true);
+    expect(mocks.mute).toHaveBeenCalled();
+    expect(mocks.unmute).not.toHaveBeenCalled();
+    // Noise or an early hello during the opening is not an answer.
+    act(() => hear("Hello? Hello, can you hear me?"));
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(answers()).toEqual([]);
+    expect(session.micHold).toBe(true);
+    // At least two seconds in and Clara has finished: the microphone opens by itself.
+    await act(async () => { vi.advanceTimersByTime(700); });
+    expect(session.micHold).toBe(false);
+    expect(mocks.unmute).toHaveBeenCalled();
+    act(() => hear("I would start by speaking to the patient."));
+    await act(async () => { vi.advanceTimersByTime(650); });
+    expect(answers()).toEqual(["I would start by speaking to the patient."]);
+  });
+
+  it("stays closed while Clara is still speaking her opening line, and remembers a mute chosen meanwhile", async () => {
+    mocks.brain.mockResolvedValue(timed());
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    // Her opening line is playing.
+    mocks.claraSpeaking = true;
+    act(() => session.setMicMuted(true, "user"));
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(session.micHold).toBe(true);
+    mocks.claraSpeaking = false;
+    await act(async () => { vi.advanceTimersByTime(300); });
+    expect(session.micHold).toBe(false);
+    // The candidate muted during the opening, so the microphone stays off.
+    expect(mocks.unmute).not.toHaveBeenCalled();
+  });
+
+  it("holds an answer until Clara has finished, and ignores an 'okay' said over her", async () => {
+    mocks.brain.mockResolvedValue(timed());
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    await act(async () => { vi.advanceTimersByTime(2200); });
+    mocks.claraSpeaking = true;
+    act(() => hear("Okay."));
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(answers()).toEqual([]);
+    mocks.claraSpeaking = false;
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(answers()).toEqual([]);
+    // A real question said over her is kept and sent once she has finished.
+    mocks.claraSpeaking = true;
+    act(() => hear("Sorry, could you repeat the question?"));
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(answers()).toEqual([]);
+    mocks.claraSpeaking = false;
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(answers()).toEqual(["Sorry, could you repeat the question?"]);
+  });
+
+  it("never starts Clara's next line while her last one is still playing", async () => {
+    mocks.brain.mockResolvedValueOnce(timed()).mockResolvedValueOnce({ ...timed(), say: "Thank you. What would you do next?" });
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    await act(async () => { vi.advanceTimersByTime(2200); });
+    expect(mocks.talk).toHaveBeenCalledTimes(1);
+    mocks.claraSpeaking = true;
+    act(() => session.sendTypedMessage("I would check the notes first."));
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(answers()).toEqual(["I would check the notes first."]);
+    expect(mocks.talk).toHaveBeenCalledTimes(1);
+    mocks.claraSpeaking = false;
+    await act(async () => { vi.advanceTimersByTime(300); });
+    expect(mocks.talk).toHaveBeenCalledTimes(2);
+    expect((mocks.talk.mock.calls[1] as unknown[])[0]).toBe("Thank you. What would you do next?");
+  });
+
+  it("waits longer when an answer sounds unfinished, so a breath does not split it", async () => {
+    mocks.brain.mockResolvedValue(timed());
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    await act(async () => { vi.advanceTimersByTime(2200); });
+    act(() => hear("I think the most important thing is"));
+    await act(async () => { vi.advanceTimersByTime(1200); });
+    expect(answers()).toEqual([]);
+    act(() => hear("keeping the patient safe."));
+    await act(async () => { vi.advanceTimersByTime(650); });
+    expect(answers()).toEqual(["I think the most important thing is keeping the patient safe."]);
+  });
+
+  it("ignores speech that arrives while the candidate has muted, but not typed answers", async () => {
+    mocks.brain.mockResolvedValue(timed());
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    await act(async () => { vi.advanceTimersByTime(2200); });
+    act(() => session.setMicMuted(true, "user"));
+    expect(mocks.logEvent).toHaveBeenCalledWith("mic_muted", expect.any(String));
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    act(() => hear("Someone talking in the background."));
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(answers()).toEqual([]);
+    expect(mocks.logEvent).toHaveBeenCalledWith("speech_while_muted", expect.any(String), "warn", expect.any(Object));
+    act(() => session.sendTypedMessage("A typed answer."));
+    await act(async () => { vi.advanceTimersByTime(650); });
+    expect(answers()).toEqual(["A typed answer."]);
+    // Push to talk mutes between holds, which is not the candidate switching off.
+    act(() => session.setMicMuted(true, "push_to_talk"));
+    act(() => hear("My spoken answer."));
+    await act(async () => { vi.advanceTimersByTime(650); });
+    expect(answers()).toEqual(["A typed answer.", "My spoken answer."]);
+  });
+
+  it("reports why the interview ended and whether anything was answered", async () => {
+    mocks.brain
+      .mockResolvedValueOnce(timed())
+      .mockResolvedValueOnce({ ...timed(), done: true, say: "That's time.", uiState: { ...timed().uiState, endReason: "time_up", answered: true } });
+    await act(async () => {
+      await session.startInterview("user");
+    });
+    expect(session.endReason).toBeNull();
+    expect(session.answered).toBe(false);
+    act(() => session.sendTypedMessage("My answer."));
+    await act(async () => { vi.advanceTimersByTime(650); });
+    expect(session.interviewComplete).toBe(true);
+    expect(session.endReason).toBe("time_up");
+    expect(session.answered).toBe(true);
+  });
+
   it("does not consume a provider session when saving the interview fails", async () => {
     mocks.start.mockRejectedValueOnce(
       new Error("Your interview could not be saved."),

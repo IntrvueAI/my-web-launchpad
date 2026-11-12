@@ -62,6 +62,7 @@ const AdminCreators = lazy(() => import("./pages/AdminCreators"));
 const CreatorDashboard = lazy(() => import("./pages/CreatorDashboard"));
 const ReferralLanding = lazy(() => import("./pages/ReferralLanding"));
 const RedeemCode = lazy(() => import("./pages/RedeemCode"));
+const InterviewGuidePage = lazy(() => import("./pages/InterviewGuidePage"));
 const AdminLogs = lazy(() => import("./pages/AdminLogs"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const MinigameSection = lazy(() => import("@/components/MinigameSection").then((m) => ({ default: m.MinigameSection })));
@@ -217,6 +218,7 @@ const AppContent = () => {
               <Route path="/creator" element={<CreatorDashboard />} />
               <Route path="/r/:code" element={<ReferralLanding />} />
               <Route path="/redeem" element={<RedeemCode />} />
+              <Route path="/interview-guide" element={<InterviewGuidePage />} />
               <Route path="/admin/logs" element={<AdminLogs />} />
               {/* Temporary standalone demo route for the practice minigames */}
               <Route

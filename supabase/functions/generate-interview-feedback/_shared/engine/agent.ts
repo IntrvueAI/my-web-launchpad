@@ -10,7 +10,7 @@
  * Dependency-free except for the injected chat function, so it runs identically in the edge function
  * and in unit tests (with a fake chat).
  */
-import type { BankQuestion, Difficulty, Evidence, LiveProbe, Mode, Outcome, RoleplayRuntime } from './types.ts';
+import type { BankQuestion, Difficulty, Evidence, InterviewEndReason, LiveProbe, Mode, Outcome, RoleplayRuntime } from './types.ts';
 import { clampDifficulty } from './types.ts';
 import type { SubjectPack } from '../subjects/types.ts';
 import { selectQuestion } from '../bank/select.ts';
@@ -106,9 +106,26 @@ export interface AgentState {
   /** Preview 'station-sub-questions': set questions asked in this station, and how many answers
    *  the candidate had given when the latest one was asked. Reset at every new station. */
   setQuestions?: { asked: number; threadStart: number };
+  /** Why the interview ended, set once when it finishes. */
+  endReason?: InterviewEndReason;
 }
 
 export type BriefDelivery = 'read' | 'aloud';
+
+/**
+ * The candidate has answered or deliberately skipped a question. Mirrors interview_was_answered()
+ * in supabase/migrations/20261112000001_unanswered_interview_refunds.sql: an interview that ends
+ * before this is true returns its credits automatically.
+ */
+export function interviewWasAnswered(state: Pick<AgentState, 'evidence' | 'currentStudentTurns'> | null | undefined): boolean {
+  if (!state) return false;
+  const turns = Array.isArray(state.currentStudentTurns) ? state.currentStudentTurns : [];
+  if (turns.some((t) => typeof t === 'string' && t.trim() !== '')) return true;
+  const evidence = Array.isArray(state.evidence) ? state.evidence : [];
+  return evidence.some((e) => !!e && typeof e === 'object' && (
+    (typeof e.studentAnswer === 'string' && e.studentAnswer.trim() !== '') || e.skipped === true
+    || e.outcome === 'skipped' || e.completionReason === 'skipped'));
+}
 
 export interface AgentDeps {
   bank: BankQuestion[];
@@ -755,7 +772,10 @@ export function schoolWelcome(state: AgentState, pack: SubjectPack): string {
 /** Fixed 11+ closing: thanks the child without a made-up score or praise, and explains what's next. */
 export function schoolClosing(state: AgentState): string {
   if (state.lab?.closingLine) return fillLabLine(state.lab.closingLine, state.studentName);
-  return `That's the end of our interview. Thank you${state.studentName ? `, ${state.studentName}` : ''}, it was lovely talking with you. Press End interview to see your feedback. You can choose another practice afterwards.`;
+  const why = state.endReason === 'time_up' ? "That's our time up, so that's the end of our interview."
+    : state.endReason === 'candidate' ? "No problem, we'll stop there. That's the end of our interview."
+    : "That was my last question, so that's the end of our interview.";
+  return `${why} Thank you${state.studentName ? `, ${state.studentName}` : ''}, it was lovely talking with you. Press End interview to see your feedback. You can choose another practice afterwards.`;
 }
 export const SCHOOL_SESSION_FINISHED = "We've finished this interview. Press End interview to see your feedback, then you can choose another practice.";
 
@@ -764,7 +784,13 @@ export function medicineClosing(state: AgentState, pack: SubjectPack): string {
   if (state.lab?.closingLine) return fillLabLine(state.lab.closingLine, state.studentName);
   const unit = pack.interviewStyle === 'academic' ? 'exercise' : 'station';
   const scope = pack.focusedPractice ? `this ${unit}` : `the last ${unit}`;
-  return `That completes ${scope}. Thank you${state.studentName ? `, ${state.studentName}` : ''}. Select End interview to see your feedback. You can start another practice from the Practice page afterwards.`;
+  // Say why it is ending, so a finish never comes as a surprise.
+  const why = state.endReason === 'time_up'
+    ? `That's time. The clock has run out on ${scope}, so the interview is now finished.`
+    : state.endReason === 'candidate'
+      ? `No problem, we'll stop there. The interview is now finished.`
+      : `That completes ${scope}, so the interview is now finished.`;
+  return `${why} Thank you${state.studentName ? `, ${state.studentName}` : ''}. Select End interview to see your feedback. You can start another practice from the Practice page afterwards.`;
 }
 export const MEDICINE_SESSION_FINISHED = 'This practice session has finished. Select End interview to see your feedback, then choose another station from the Practice page.';
 
@@ -1121,6 +1147,7 @@ export async function advanceAgent(prev: AgentState, req: AgentRequest, deps: Ag
   if (phaseInfo(deps.pack, state).phase === 'about-you' || deps.pack.singleQuestionPerTurn || academicFollowUp || medicineFollowUp) say = enforceSingleAsk(say);
 
   if (state.done && !prev.done) {
+    state.endReason = req.action === 'time_up' ? 'time_up' : req.action === 'end' || state.endRequested ? 'candidate' : 'completed';
     if (medicine && (on('medicineFixedClosing') || state.lab?.closingLine)) say = medicineClosing(state, deps.pack);
     else if (school && (on('schoolFixedClosing') || state.lab?.closingLine)) say = schoolClosing(state);
   }

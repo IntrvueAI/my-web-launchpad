@@ -11,7 +11,7 @@
 import { MEDICINE_INTERVIEW_CREDITS } from './medicinePricing';
 import { InterviewTypeConfig, InterviewType as ModernInterviewType } from '@/types/interview';
 import { MEDICINE_PILOTS, packForMedicinePilot, sessionBudgetMinutes } from '@/interview/subjects/medicine/pilots';
-import { MEDICINE_PRACTICE_MODES, PRACTICE_TIMING, PRACTICE_SESSION_MINUTES, FULL_MMI_MOCK } from '@/interview/subjects/medicine/practiceModes';
+import { MEDICINE_PRACTICE_MODES, PRACTICE_TIMING, PRACTICE_SESSION_MINUTES, PRACTICE_SESSION_LIMIT_MINUTES, FULL_MMI_MOCK } from '@/interview/subjects/medicine/practiceModes';
 import { medicinePack } from '@/interview/subjects/medicine/pack';
 
 // Keep the original interface for backward compatibility
@@ -22,6 +22,8 @@ export interface InterviewType {
   category: 'academic' | 'logic' | 'behaviour' | 'maths' | 'school_specific' | 'other' | 'free' | 'medicine';
   promptFile: string;
   duration: number; // in minutes
+  /** The call's hard limit in minutes when it must be longer than the advertised duration. */
+  sessionLimitMinutes?: number;
   scoringSystem: '0-5' | '0-9' | '0-10' | '0-7';
   scoringCriteria: string[];
   difficultyLevel: 1 | 2 | 3;
@@ -341,7 +343,7 @@ for (const pilot of MEDICINE_PILOTS) {
 for (const mode of MEDICINE_PRACTICE_MODES) {
   INTERVIEW_TYPES[mode.id] = {
     ...INTERVIEW_TYPES['medicine-mmi'], id: mode.id, name: mode.label,
-    description: mode.description, adminOnly: false, duration: PRACTICE_SESSION_MINUTES,
+    description: mode.description, adminOnly: false, duration: PRACTICE_SESSION_MINUTES, sessionLimitMinutes: PRACTICE_SESSION_LIMIT_MINUTES,
     verifiedAgainst: undefined,
     timingSeconds: PRACTICE_TIMING, topicPracticeEnabled: false,
     scoringCriteria: medicinePack.domains, tags: ['medicine', '7-minute mini interview', mode.topic],

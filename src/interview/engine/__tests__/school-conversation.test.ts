@@ -100,7 +100,8 @@ describe("11+ endings", () => {
       { bank: MATHS, pack: mathsPack, chat: async () => finish("You did really well! Want to try another quiz after?") },
     );
     expect(r.done).toBe(true);
-    expect(r.say).toBe("That's the end of our interview. Thank you, Amelia, it was lovely talking with you. Press End interview to see your feedback. You can choose another practice afterwards.");
+    expect(r.state.endReason).toBe("completed");
+    expect(r.say).toBe("That was my last question, so that's the end of our interview. Thank you, Amelia, it was lovely talking with you. Press End interview to see your feedback. You can choose another practice afterwards.");
   });
 
   it("answers after a natural finish but stays silent after the child pressed End", async () => {

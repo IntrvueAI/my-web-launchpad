@@ -31,7 +31,14 @@ export const MEDICINE_PRACTICE_MODES = [
 ] as const;
 export type MedicinePracticeMode = (typeof MEDICINE_PRACTICE_MODES)[number];
 export const PRACTICE_TIMING = { prep: 60, response: 300 };
+/** The advertised length of a mini interview: one minute of reading, five of discussion, a welcome. */
 export const PRACTICE_SESSION_MINUTES = 7;
+/**
+ * The hard limit on a mini interview's call. The station starts only after Clara's welcome, so a
+ * seven-minute cap cut candidates off mid-answer with no explanation. The station clock ends the
+ * interview; this is only a safety net (the same budget as sessionBudgetMinutes(1, PRACTICE_TIMING)).
+ */
+export const PRACTICE_SESSION_LIMIT_MINUTES = 10;
 /** General practice format, not a claim about any university's admissions circuit. */
 export const FULL_MMI_MOCK = {
   id: "medicine-mmi-practice",

@@ -17,6 +17,7 @@ import {
   advanceAgent,
   InterviewResponseUnavailable,
   initAgentState,
+  interviewWasAnswered,
   phaseInfo,
   stationTimingFor,
   type AgentState,
@@ -198,6 +199,8 @@ const uiStateOf = (
     onQuestion: !!s.current,
     roleplayPending: !!s.roleplayPending,
     briefPending: !!s.briefPending,
+    endReason: s.done ? (s.endReason ?? (s.endRequested ? "candidate" : "completed")) : undefined,
+    answered: interviewWasAnswered(s),
     exercise: pack.subject === "medicine" && s.current
       ? { id: s.current.id, prompt: publicQuestionPrompt(s.current), topic: s.current.topic }
       : undefined,

@@ -18,30 +18,55 @@ async function render(onRejoin = vi.fn(), enabled = true) {
   ));
   return node;
 }
-const button = (node: HTMLElement, text: string) => [...node.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
-afterEach(() => { document.body.innerHTML = ""; vi.clearAllMocks(); open.value = null; });
+// The popup renders at the end of <body>, outside the component's own node.
+const button = (text: string) => [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+const openInterview = (finished = false) => ({ id: "s1", reference: "REF1", interviewType: "medicine-ethics-practice", lastActivityAt: new Date(Date.now() - 3 * 60000).toISOString(), finished });
+afterEach(() => { document.body.innerHTML = ""; sessionStorage.clear(); vi.clearAllMocks(); open.value = null; });
 
-describe("Rejoin banner", () => {
-  it("offers to rejoin an interview left open by a refresh", async () => {
-    open.value = { id: "s1", reference: "REF1", interviewType: "medicine-ethics-practice", lastActivityAt: new Date().toISOString(), finished: false };
+describe("Rejoin popup", () => {
+  it("opens as a centred popup that must be answered, and rejoins", async () => {
+    open.value = openInterview();
     const onRejoin = vi.fn();
-    const node = await render(onRejoin);
-    expect(node.textContent).toContain("Your Ethics & judgement is still open");
-    await act(async () => button(node, "Rejoin").click());
+    await render(onRejoin);
+    const dialog = document.body.querySelector('[role="alertdialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("Your Ethics & judgement is still open");
+    expect(dialog.textContent).toContain("Last active 3 minutes ago");
+    await act(async () => button("Rejoin interview").click());
     expect(onRejoin).toHaveBeenCalledWith(expect.objectContaining({ id: "medicine-ethics-practice" }), { id: "s1", reference: "REF1" });
   });
+
   it("lets the student end it instead", async () => {
-    open.value = { id: "s1", reference: "REF1", interviewType: "medicine-ethics-practice", lastActivityAt: new Date().toISOString(), finished: false };
-    const node = await render();
-    await act(async () => button(node, "End it").click());
+    open.value = openInterview();
+    await render();
+    await act(async () => button("End it").click());
     expect(end).toHaveBeenCalledWith("s1", "abandoned");
   });
+
+  it("'Not now' closes the popup and leaves a small reminder that still rejoins", async () => {
+    open.value = openInterview();
+    const onRejoin = vi.fn();
+    await render(onRejoin);
+    await act(async () => button("Not now").click());
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.body.textContent).toContain("Your interview is still open");
+    await act(async () => button("Rejoin").click());
+    expect(onRejoin).toHaveBeenCalledTimes(1);
+    // The choice holds for the rest of the visit.
+    document.body.innerHTML = "";
+    await render();
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.body.textContent).toContain("Your interview is still open");
+  });
+
   it("points a finished interview at its feedback, and stays hidden during an interview", async () => {
-    open.value = { id: "s1", reference: "REF1", interviewType: "medicine-ethics-practice", lastActivityAt: new Date().toISOString(), finished: true };
-    const node = await render();
-    expect(node.textContent).toContain("Open it to see the transcript and get your feedback");
+    open.value = openInterview(true);
+    await render();
+    expect(document.body.textContent).toContain("Open it to see the transcript and get your feedback");
+    expect(button("See feedback")).toBeTruthy();
     document.body.innerHTML = "";
     const hidden = await render(vi.fn(), false);
     expect(hidden.textContent).toBe("");
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
   });
 });

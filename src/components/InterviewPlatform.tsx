@@ -32,6 +32,11 @@ import { DebugConsole } from './interview/DebugConsole';
 import { AcademicWorkpad, emptyReasoningNotes, type ReasoningNotes } from './interview/AcademicWorkpad';
 import { InterviewDeviceCheck } from './interview/InterviewDeviceCheck';
 import { getMedicinePilot } from '@/interview/subjects/medicine/pilots';
+import { InterviewEndDialog, type EndReason } from './interview/InterviewEndDialog';
+import { InterviewGuideButton } from './interview/InterviewGuideButton';
+import { interviewWasRefunded } from '@/lib/interviewRefund';
+import { medicineInterviewCost } from '@/config/medicinePricing';
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/ui/alert-dialog';
 
 interface InterviewPlatformProps {
   selectedInterviewType?: InterviewType | null;
@@ -168,7 +173,8 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     switchTopic,
     brainUiState,
     interviewComplete,
-    stationTimer, beginResponse, rejoinable, rejoin, micStream, getPeerConnection, lastReplyMs
+    stationTimer, beginResponse, rejoinable, rejoin, micStream, getPeerConnection, lastReplyMs,
+    micHold, claraSpeaking, endReason, answered
   } = useInterviewSession(videoRef, interviewType, lab);
   // Connection and microphone quality, measured on this device, with one suggestion at a time.
   const quality = useCallQuality({
@@ -177,8 +183,8 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     getPeerConnection,
     micStream,
     thinking: isThinking,
-    quietExpected: stationTimer?.phase === 'prep' || !!brainUiState?.roleplayPending,
-    micListening: isAudioEnabled && !typeMode && !pushToTalk,
+    quietExpected: stationTimer?.phase === 'prep' || !!brainUiState?.roleplayPending || micHold,
+    micListening: isAudioEnabled && !typeMode && !pushToTalk && !micHold,
     messages: chatHistory,
     lastReplyMs,
     typing: typeMode,
@@ -189,6 +195,20 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
       metadata: { connection: quality.level, ...quality.details, interviewType: interviewType.id } }).catch(() => {});
   }, [quality.tip]); // eslint-disable-line react-hooks/exhaustive-deps
   const rejoining = !isStreaming && !!(rejoinable || resumeTarget);
+  // Why the interview ended, shown in a popup once Clara has finished her closing line.
+  const [endDialog, setEndDialog] = useState<{ reason: EndReason } | null>(null);
+  const [endDialogSeen, setEndDialogSeen] = useState(false);
+  // An interview that ended before any answer: no feedback, and paid credits come back automatically.
+  const [unansweredEnd, setUnansweredEnd] = useState<{ refunded: boolean } | null>(null);
+  const [rejoinDialogClosed, setRejoinDialogClosed] = useState(false);
+  const paid = !lab && !isAdmin && !user?.app_metadata?.mmi_guest_trial && (interviewType.category === 'medicine'
+    ? (() => { const cost = medicineInterviewCost(interviewType.id); return typeof cost === 'number' && cost > 0; })()
+    : (interviewType.costCredits ?? 1) > 0);
+  const unit: 'station' | 'exercise' | 'question' = academic ? 'exercise' : interviewType.category === 'medicine' ? 'station' : 'question';
+  const guideAudience = interviewType.category === 'medicine' ? 'medicine' : 'school';
+  const sessionLimitMinutes = interviewType.sessionLimitMinutes ?? interviewType.duration;
+  const answeredRef = useRef(answered);
+  answeredRef.current = answered;
 
   const medicineTimer = interviewType.category === 'medicine' && isStreaming ? stationTimer : null;
   // Preview 'readable-room': the light Medicine theme plus 12.5% larger text while this page is open.
@@ -214,9 +234,25 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   useEffect(() => {
     if (engineDriven && interviewComplete && isStreaming) {
       setHighlightEnd(true);
-      setEndHintText('All done! Click "End Interview" to get your feedback.');
+      setEndHintText(endReason === 'time_up' ? 'Time is up. Select "End Interview" to get your feedback.'
+        : endReason === 'candidate' ? 'You asked to stop. Select "End Interview" to get your feedback.'
+        : 'All done! Select "End Interview" to get your feedback.');
     }
-  }, [engineDriven, interviewComplete, isStreaming]);
+  }, [engineDriven, interviewComplete, isStreaming, endReason]);
+  // Once Clara has finished her closing line, say plainly why the interview ended.
+  useEffect(() => {
+    if (!engineDriven || !interviewComplete || !isStreaming || endDialogSeen || endDialog || claraSpeaking) return;
+    const timer = setTimeout(() => setEndDialog({ reason: endReason ?? 'completed' }), 700);
+    return () => clearTimeout(timer);
+  }, [engineDriven, interviewComplete, isStreaming, endDialogSeen, endDialog, claraSpeaking, endReason]);
+  // A new or rejoined call starts without any end-of-interview messages.
+  useEffect(() => {
+    if (!isStreaming) return;
+    setEndDialog(null);
+    setEndDialogSeen(false);
+    setUnansweredEnd(null);
+    setRejoinDialogClosed(false);
+  }, [isStreaming]);
 
   // Detect when interviewer wraps up and nudge user to end
   useEffect(() => {
@@ -348,12 +384,26 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   // Handle stopping the interview session and generate feedback
   const handleStopInterview = useCallback(async () => {
     let feedbackReady = false;
+    // Nothing was answered: there is no feedback to give, and paid credits come back automatically.
+    const unanswered = engineDriven && !answeredRef.current;
+    const endedSession = sessionId;
     try {
-      setIsGeneratingFeedback(true);
-      
+      setIsGeneratingFeedback(!unanswered);
+
       // Stop the interview and get transcription
       const transcription = await stopInterview();
-      
+
+      if (unanswered) {
+        const refunded = !!endedSession && paid && await interviewWasRefunded(endedSession, interviewType.category === 'medicine');
+        setUnansweredEnd({ refunded });
+        if (refunded && user) {
+          void queryClient.invalidateQueries({ queryKey: ['medicine-credits', user.id] });
+          void queryClient.invalidateQueries({ queryKey: ['credits', user.id] });
+        }
+        feedbackReady = true;
+        return;
+      }
+
       if (transcription && user) {
         setPendingTranscript(transcription);
         // Generate feedback using the edge function
@@ -407,7 +457,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
       setIsGeneratingFeedback(false);
       onAttemptFinished?.(feedbackReady);
     }
-  }, [stopInterview, user, toast, sessionReference, sessionId, interviewType, onAttemptFinished]);
+  }, [stopInterview, user, toast, sessionReference, sessionId, interviewType, onAttemptFinished, engineDriven, paid, queryClient]);
 
   // Regenerate feedback from existing transcript
   const handleRegenerateFeedback = useCallback(async () => {
@@ -476,7 +526,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   const toggleAudio = useCallback(() => {
     setIsAudioEnabled(prev => {
       const next = !prev;
-      setMicMuted(!next); // enabled => unmuted, disabled => muted
+      setMicMuted(!next, 'user'); // enabled => unmuted, disabled => muted
       return next;
     });
   }, [setMicMuted]);
@@ -494,16 +544,16 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
   useEffect(() => {
     if (!isStreaming) return;
     setPushToTalkMode(pushToTalk && !typeMode);
-    if (typeMode) { setPttHeld(false); setMicMuted(true); return; }
-    if (pushToTalk) { setPttHeld(false); setMicMuted(true); }
-    else setMicMuted(!isAudioEnabled);
+    if (typeMode) { setPttHeld(false); setMicMuted(true, 'typing'); return; }
+    if (pushToTalk) { setPttHeld(false); setMicMuted(true, 'push_to_talk'); }
+    else setMicMuted(!isAudioEnabled, 'user');
   }, [typeMode, pushToTalk, isStreaming, isAudioEnabled, setMicMuted, setPushToTalkMode]);
 
   const pttStart = useCallback(() => {
     if (!pushToTalk || !isStreaming || typeMode) return;
     if (pttMuteTimerRef.current) { clearTimeout(pttMuteTimerRef.current); pttMuteTimerRef.current = null; }
     setPttHeld(true);
-    setMicMuted(false);
+    setMicMuted(false, 'push_to_talk');
   }, [pushToTalk, isStreaming, typeMode, setMicMuted]);
 
   const pttEnd = useCallback(() => {
@@ -513,7 +563,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     // then flush whatever was buffered during the hold as ONE turn.
     if (pttMuteTimerRef.current) clearTimeout(pttMuteTimerRef.current);
     pttMuteTimerRef.current = setTimeout(() => {
-      setMicMuted(true);
+      setMicMuted(true, 'push_to_talk');
       flushPushToTalkTurn();
     }, 350);
   }, [pushToTalk, setMicMuted, flushPushToTalkTurn]);
@@ -600,11 +650,29 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
           <div className="mb-8">
             <InterviewSetup topics={subjectPack?.topics ?? []} onConfirm={setSetupChoice} note={interviewType.preStartNote} allowTopicPractice={interviewType.topicPracticeEnabled ?? true}
               briefChoice={offerBriefChoice ? { readingSeconds: interviewType.timingSeconds!.prep } : undefined} />
+            <div className="mt-4 flex justify-center">
+              <InterviewGuideButton audience={guideAudience} label="First time? How to set up for your interview" />
+            </div>
           </div>
         )}
 
         {/* Main Interview Interface - Mobile First Layout */}
-        {!feedback && !pendingTranscript && !isGeneratingFeedback && (!engineDriven || setupChoice || isStreaming) && (
+        {unansweredEnd && !isStreaming && (
+          <Card className="mx-auto max-w-xl space-y-4 p-6 text-center" role="status">
+            <h2 className="text-xl font-semibold">Interview closed</h2>
+            <p className="leading-relaxed text-muted-foreground">
+              You didn't answer anything this time, so there's no feedback for this interview.
+              {unansweredEnd.refunded ? ' Your credits have been returned.' : ''}
+            </p>
+            <div className="flex flex-col justify-center gap-2 sm:flex-row">
+              {/* Invited guests and Lab runs have their own way back on the surrounding page. */}
+              {!user?.app_metadata?.mmi_guest_trial && !lab && <Button asChild className="min-h-11"><a href="/">Back to my dashboard</a></Button>}
+              <InterviewGuideButton audience={guideAudience} label="Interview guide" />
+            </div>
+          </Card>
+        )}
+
+        {!unansweredEnd && !feedback && !pendingTranscript && !isGeneratingFeedback && (!engineDriven || setupChoice || isStreaming) && (
         <div className={hideTranscript ? "space-y-6" : "space-y-6 lg:grid lg:grid-cols-3 lg:gap-8 lg:space-y-0"}>
 
           {/* Video Interview Area */}
@@ -630,6 +698,12 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                   error={error}
                 />
                 {sessionStatus !== 'connecting' && !isStreaming && <InterviewDeviceCheck />}
+                {sessionStatus !== 'connecting' && !isStreaming && (
+                  <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                    Find a quiet room, use headphones if you can, and speak in full sentences without long pauses.
+                    <InterviewGuideButton audience={guideAudience} label="Full setup guide" />
+                  </p>
+                )}
                 {isStreaming && engineDriven && <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
                   {awaitingSend && !isThinking ? (
                     <span role="status" className="flex flex-wrap items-center gap-2 text-muted-foreground">
@@ -637,9 +711,12 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                       <Button size="sm" variant="secondary" onClick={sendNow}>Send now</Button>
                     </span>
                   ) : (
-                    <span role="status" className="text-muted-foreground">{isThinking ? 'Clara is considering your answer…' : 'Take your time. You can speak or type.'}</span>
+                    <span role="status" className="text-muted-foreground">{micHold ? 'Clara is introducing herself. Your microphone opens when she finishes.' : isThinking ? 'Clara is considering your answer…' : 'Take your time. You can speak or type.'}</span>
                   )}
-                  <Button size="sm" variant="outline" disabled={isThinking || !chatHistory.some(m=>m.role==='assistant')} onClick={()=>void repeatLastResponse()}>Repeat last response</Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" disabled={isThinking || !chatHistory.some(m=>m.role==='assistant')} onClick={()=>void repeatLastResponse()}>Repeat last response</Button>
+                    <InterviewGuideButton audience={guideAudience} label="Guide" className="min-h-9" />
+                  </div>
                 </div>}
                 {!isStreaming && chatHistory.length > 0 && <Button variant="secondary" onClick={()=>void handleStopInterview()} disabled={isGeneratingFeedback}>Save transcript and get feedback</Button>}
 
@@ -672,6 +749,23 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                       <p className="text-xs text-muted-foreground">{isThinking ? 'Thinking about your answer…' : 'Listening'}</p>
                     </div>
                   )}
+                  {/* Opening hold: the microphone is closed while Clara introduces herself. */}
+                  {isStreaming && micHold && (
+                    <div className="absolute inset-x-0 bottom-4 z-20 flex justify-center px-4" role="status" aria-live="polite">
+                      <p className="flex items-center gap-2 rounded-full bg-black/65 px-4 py-2 text-center text-sm font-semibold text-white shadow-lg backdrop-blur-sm">
+                        <MicOff className="h-4 w-4 shrink-0" aria-hidden /> Clara is introducing herself. Your microphone opens when she finishes.
+                      </p>
+                    </div>
+                  )}
+                  {/* Muted by the candidate: impossible to miss, with a one-tap way back. */}
+                  {isStreaming && !micHold && !typeMode && !pushToTalk && !isAudioEnabled && (
+                    <div className="absolute inset-x-0 bottom-4 z-20 flex justify-center px-4" role="alert">
+                      <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl bg-black/75 px-4 py-3 text-white shadow-lg backdrop-blur-sm">
+                        <span className="flex items-center gap-2 text-sm font-semibold"><MicOff className="h-4 w-4 shrink-0" aria-hidden /> Your microphone is off. Clara can't hear you.</span>
+                        <Button size="sm" onClick={toggleAudio} className="min-h-9 gap-1.5"><Mic className="h-4 w-4" aria-hidden /> Turn it on</Button>
+                      </div>
+                    </div>
+                  )}
                   {brainUiState?.roleplayPending && (
                     <div className="absolute inset-0 flex items-center justify-center p-6 text-center" role="status">
                       <p className="max-w-xs rounded-xl bg-background/85 px-4 py-3 text-sm font-medium shadow">
@@ -688,7 +782,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                   )}
 
                   {/* Push-to-talk: hold to open the mic. Sits on the video so it works in focus mode too. */}
-                  {isStreaming && pushToTalk && !typeMode && (
+                  {isStreaming && pushToTalk && !typeMode && !micHold && (
                     <button
                       type="button"
                       onMouseDown={pttStart}
@@ -758,11 +852,16 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                     variant="outline"
                     size="sm"
                     onClick={toggleAudio}
-                    disabled={pushToTalk || typeMode}
+                    disabled={pushToTalk || typeMode || (micHold && isAudioEnabled)}
                     className="gap-2 w-full sm:w-auto min-h-[44px]"
-                    title={typeMode ? 'Your microphone is muted while you type answers' : pushToTalk ? 'Push to talk is on — hold the talk button to speak' : undefined}
+                    title={typeMode ? 'Your microphone is muted while you type answers' : pushToTalk ? 'Push to talk is on — hold the talk button to speak' : micHold ? 'Your microphone opens when Clara finishes introducing herself' : undefined}
                   >
-                    {typeMode ? (
+                    {micHold && isAudioEnabled && !typeMode && !pushToTalk ? (
+                      <>
+                        <MicOff className="w-4 h-4" />
+                        <span className="text-sm">Microphone opens shortly</span>
+                      </>
+                    ) : typeMode ? (
                       <>
                         <MicOff className="w-4 h-4" />
                         <span className="text-sm">Microphone off · typing</span>
@@ -786,18 +885,15 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                   </Button>
                   
                   <div className={stationTimer ? 'sr-only' : 'w-full sm:w-auto'}>
-                    <InterviewTimer 
+                    <InterviewTimer
                       calm={interviewType.category === 'medicine'}
                       isActive={isStreaming}
-                      duration={interviewType.duration}
+                      duration={sessionLimitMinutes}
                       onTimeUp={() => {
-                        toast({
-                          title: "Time's Up!",
-                          description: `Your ${interviewType.duration}-minute interview session has ended.`,
-                          variant: interviewType.category === 'medicine' ? 'default' : 'destructive',
-                        });
-                        // Automatically stop the interview and generate feedback
-                        handleStopInterview();
+                        // The call's overall limit: say so plainly, then stop and prepare feedback.
+                        setEndDialogSeen(true);
+                        setEndDialog({ reason: 'session_limit' });
+                        void handleStopInterview();
                       }}
                     />
                   </div>
@@ -816,6 +912,11 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                 disabled={sessionStatus === 'connecting' || isGeneratingFeedback}
                 highlightEnd={highlightEnd}
                 endHint={endHintText || undefined}
+                endConfirmText={interviewComplete
+                  ? "Clara has finished. We'll close the call and prepare your feedback."
+                  : engineDriven && !answered
+                    ? `You haven't answered a question yet, so there won't be any feedback.${paid ? ' Your credits will be returned automatically.' : ''}`
+                    : "We'll stop the call and prepare feedback on what you've said so far."}
                 onSkipQuestion={engineDriven ? skipQuestion : undefined}
                 topics={
                   engineDriven && brainUiState?.mode === 'practice'
@@ -911,6 +1012,46 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
         )}
       </div>
       {isAdmin && <DebugConsole />}
+      {endDialog && (
+        <InterviewEndDialog
+          open
+          reason={endDialog.reason}
+          unit={unit}
+          single={brainUiState?.targetQuestions === 1}
+          limitMinutes={sessionLimitMinutes}
+          unanswered={engineDriven && !answered}
+          paid={paid}
+          preparing={endDialog.reason === 'session_limit' && isGeneratingFeedback}
+          onFinish={() => {
+            const reason = endDialog.reason;
+            setEndDialog(null);
+            setEndDialogSeen(true);
+            if (reason !== 'session_limit') void handleStopInterview();
+          }}
+          onStay={endDialog.reason === 'session_limit' ? undefined : () => { setEndDialog(null); setEndDialogSeen(true); }}
+        />
+      )}
+      {/* A dropped connection: the interview is still open on the server and can be rejoined. */}
+      <AlertDialog open={!!rejoinable && !isStreaming && !rejoinDialogClosed && sessionStatus !== 'connecting'}>
+        <AlertDialogContent className="max-w-[calc(100vw-2rem)] gap-0 overflow-hidden rounded-2xl border-2 border-primary/60 p-0 sm:max-w-md sm:rounded-2xl">
+          <div className="flex items-center gap-4 bg-primary px-6 py-5 text-primary-foreground">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary-foreground/15"><RefreshCw className="h-6 w-6" aria-hidden /></span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wide opacity-90">Connection lost</p>
+              <AlertDialogTitle className="text-xl font-semibold leading-tight">Your interview is still open</AlertDialogTitle>
+            </div>
+          </div>
+          <div className="space-y-5 p-6">
+            <AlertDialogDescription className="text-base leading-relaxed text-foreground">
+              The connection dropped, but your answers so far are saved. Rejoin and Clara will recap where you left off.
+            </AlertDialogDescription>
+            <div className="flex flex-col gap-2">
+              <Button size="lg" onClick={() => void handleStartInterview()} className="min-h-12 w-full gap-2 text-base"><Play className="h-5 w-5" aria-hidden /> Rejoin interview</Button>
+              <Button variant="ghost" onClick={() => setRejoinDialogClosed(true)} className="min-h-11 w-full">Not now</Button>
+            </div>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </div></MedicineTheme></div>
   );
 };
