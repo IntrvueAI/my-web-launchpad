@@ -31,6 +31,26 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('FeedbackService.getUserFeedbackSummaries', () => {
+  it('asks only for dates, types and scores, never transcripts or written feedback', async () => {
+    const chain = mockQueryChain({ data: [{ id: '1', total_score: 15 }], error: null });
+    vi.mocked(supabase.from).mockReturnValue(chain);
+    const result = await FeedbackService.getUserFeedbackSummaries('u1', 200);
+    expect(result).toEqual([{ id: '1', total_score: 15 }]);
+    const columns = String(vi.mocked(chain.select).mock.calls[0][0]);
+    expect(columns).toContain('total_score');
+    expect(columns).toContain('created_at');
+    expect(columns).not.toMatch(/\*|transcription|detailed_feedback|annotations|feedback_content/);
+    expect(chain.range).toHaveBeenCalledWith(0, 199);
+  });
+
+  it('throws on database error', async () => {
+    const chain = mockQueryChain({ data: null, error: new Error('DB error') });
+    vi.mocked(supabase.from).mockReturnValue(chain);
+    await expect(FeedbackService.getUserFeedbackSummaries('u1')).rejects.toThrow('DB error');
+  });
+});
+
 describe('FeedbackService.getUserFeedbackHistory', () => {
   it('returns an array of feedback records', async () => {
     const records = [{ id: '1', total_score: 15 }, { id: '2', total_score: 12 }];

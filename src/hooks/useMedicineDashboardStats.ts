@@ -3,14 +3,14 @@ import { MEDICINE_PRACTICE_MODES } from '@/interview/subjects/medicine/practiceM
 import { MEDICINE_PILOTS, getMedicinePilot } from '@/interview/subjects/medicine/pilots';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
-import { FeedbackService } from '@/services/FeedbackService';
-import { FeedbackRecord } from '@/types/interview';
+import { FeedbackService, type FeedbackSummaryRecord } from '@/services/FeedbackService';
+import type { FeedbackRecord } from '@/types/interview';
 
 // Exported so every Medicine dashboard view filters/labels feedback records identically instead
 // of re-declaring its own copy (MedicineFeedback.tsx used to keep a second, easy-to-drift copy).
 export const MEDICINE_TYPES = ['medicine-mmi-practice', 'medicine-mmi', 'medicine-mmi-manchester', ...MEDICINE_PRACTICE_MODES.map(mode => mode.id), ...MEDICINE_PILOTS.map(pilot => pilot.interviewTypeId)];
 
-export const titleFor = (r: FeedbackRecord): string =>
+export const titleFor = (r: Pick<FeedbackSummaryRecord, 'interview_type'>): string =>
   r.interview_type === 'medicine-mmi-manchester' ? 'Manchester circuit' : r.interview_type === 'medicine-mmi' ? 'Leeds circuit' : INTERVIEW_TYPES[r.interview_type ?? '']?.name ?? 'Medicine practice';
 
 // Medicine feedback is scored and stored under the same 4 DB columns the maths/logic subjects use
@@ -41,15 +41,16 @@ export interface MedicineDashboardStats {
   streak: number;
   weekStrip: boolean[];
   byStationType: { type: string; count: number; averageScore: number | null }[];
-  // Full Medicine-filtered history behind the above, for views (Feedback tab) that need per-record
-  // detail rather than aggregates — kept on the same react-query cache entry so switching tabs
-  // doesn't re-fetch.
-  records: FeedbackRecord[];
+  // Medicine-filtered history behind the above (dates, types and scores only), for the Feedback
+  // tab's list. The tab fetches the selected record's full feedback when it is opened.
+  records: FeedbackSummaryRecord[];
+  /** The newest Medicine record in full, for the home page's "Your last interview" card. */
+  latestFeedback?: FeedbackRecord | null;
 }
 
 const dateKey = (d: Date | string) => new Date(d).toDateString();
 
-const average = (records: FeedbackRecord[], key: keyof FeedbackRecord): number | null => {
+const average = (records: FeedbackSummaryRecord[], key: keyof FeedbackSummaryRecord): number | null => {
   const values = records.map((r) => r[key]).filter((v): v is number => typeof v === 'number');
   if (!values.length) return null;
   return Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10;
@@ -84,8 +85,13 @@ export const useMedicineDashboardStats = () => {
   const query = useQuery({
     queryKey: ['medicine-dashboard-stats', user?.id],
     queryFn: async (): Promise<MedicineDashboardStats> => {
-      const history = await FeedbackService.getUserFeedbackHistory(user!.id, 200);
-      return buildMedicineDashboardStats(history);
+      // Scores and dates only: the full transcripts and feedback of 200 interviews took seconds.
+      // The newest record comes in full alongside, for the home page's last-interview card.
+      const [history, latestFeedback] = await Promise.all([
+        FeedbackService.getUserFeedbackSummaries(user!.id, 200),
+        FeedbackService.getLatestFeedback(user!.id, MEDICINE_TYPES),
+      ]);
+      return { ...buildMedicineDashboardStats(history), latestFeedback };
     },
     enabled: !!user,
     staleTime: 30_000,
@@ -94,7 +100,7 @@ export const useMedicineDashboardStats = () => {
   return { stats: query.data, loading: query.isLoading, error: query.isError, retry: query.refetch };
 };
 
-export function buildMedicineDashboardStats(history: FeedbackRecord[]): MedicineDashboardStats {
+export function buildMedicineDashboardStats(history: FeedbackSummaryRecord[]): MedicineDashboardStats {
   const medicineHistory = history.filter((r) => MEDICINE_TYPES.includes(r.interview_type ?? ''));
 
   const scores = medicineHistory.map((r) => r.total_score).filter((s): s is number => typeof s === 'number');

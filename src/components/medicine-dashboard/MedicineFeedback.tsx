@@ -1,18 +1,33 @@
 import { MedicineDataError } from './MedicineDataError';
 import { FeedbackSummary } from '@/components/feedback/FeedbackSummary';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useMedicineDashboardStats, titleFor, type MedicineDashboardStats } from '@/hooks/useMedicineDashboardStats';
+import { FeedbackService, type FeedbackSummaryRecord } from '@/services/FeedbackService';
+import type { FeedbackRecord } from '@/types/interview';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export function MedicineFeedback({selectedFeedbackId}: {selectedFeedbackId?: string}) {
   // Same react-query cache entry Home/Progress already populate — switching to this tab doesn't
-  // re-fetch (see useMedicineDashboardStats.ts's `records` field).
+  // re-fetch the list (see useMedicineDashboardStats.ts's `records` field).
   const { stats, loading, error, retry } = useMedicineDashboardStats();
   if (error) return <MedicineDataError onRetry={() => { void retry(); }} />;
-  return <MedicineFeedbackView stats={stats} loading={loading} selectedFeedbackId={selectedFeedbackId}/>;
+  return <MedicineFeedbackView stats={stats} loading={loading} selectedFeedbackId={selectedFeedbackId} renderDetail={(record) => <FeedbackDetail record={record} />}/>;
 }
 
-export function MedicineFeedbackView({stats,loading=false,selectedFeedbackId}:{stats?:MedicineDashboardStats;loading?:boolean;selectedFeedbackId?:string}) {
+/** The list holds scores and dates only; the opened record's full feedback is fetched on demand. */
+function FeedbackDetail({ record }: { record: FeedbackSummaryRecord }) {
+  const detail = useQuery({
+    queryKey: ['feedback-detail', record.id],
+    queryFn: () => FeedbackService.getFeedback(record.id),
+    staleTime: 10 * 60_000,
+  });
+  if (detail.isError) return <MedicineDataError onRetry={() => { void detail.refetch(); }} />;
+  if (!detail.data) return <Skeleton className="h-96 rounded-2xl" />;
+  return <FeedbackSummary key={record.id} feedback={detail.data} interviewType={record.interview_type ?? 'medicine-mmi'}/>;
+}
+
+export function MedicineFeedbackView({stats,loading=false,selectedFeedbackId,renderDetail}:{stats?:MedicineDashboardStats;loading?:boolean;selectedFeedbackId?:string;renderDetail?:(record: FeedbackSummaryRecord)=>ReactNode}) {
   const records = stats?.records ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(selectedFeedbackId ?? null);
 
@@ -61,7 +76,9 @@ export function MedicineFeedbackView({stats,loading=false,selectedFeedbackId}:{s
             })}
           </div>
 
-          {selected && <FeedbackSummary key={selected.id} feedback={selected} interviewType={selected.interview_type ?? 'medicine-mmi'}/>}
+          {selected && (renderDetail
+            ? renderDetail(selected)
+            : <FeedbackSummary key={selected.id} feedback={selected as FeedbackRecord} interviewType={selected.interview_type ?? 'medicine-mmi'}/>)}
 
         </div>
       )}

@@ -2,9 +2,9 @@ import { MedicineDataError } from './MedicineDataError';
 import { MEDICINE_PRICE_SUMMARY } from '@/config/medicinePricing';
 import { conciseFeedback } from '@/utils/feedbackSummary';
 import { getInterviewTypeConfig } from '@/config/interviewTypes';
-import type { InterviewType as InterviewTypeId } from '@/types/interview';
+import type { FeedbackRecord, InterviewType as InterviewTypeId } from '@/types/interview';
 import { useAuth } from '@/contexts/AuthContext';
-import { useDashboardStats, type UpcomingSchoolInterview } from '@/hooks/useDashboardStats';
+import { useUpcomingSchoolInterviews, type UpcomingSchoolInterview } from '@/hooks/useDashboardStats';
 import { useMedicineDashboardStats, type MedicineDashboardStats } from '@/hooks/useMedicineDashboardStats';
 import { INTERVIEW_TYPES, InterviewType } from '@/config/interviewTypes';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -26,11 +26,12 @@ const cardStyle: React.CSSProperties = {
 
 export function MedicineHome({ credits, onStartInterview, onOpenTab, onOpenCredits, onOpenFeedback }: Props) {
   const { user } = useAuth();
-  const { stats: generalStats } = useDashboardStats();
+  // Only the next school interview date is needed here, not the 11+ dashboard's feedback history.
+  const upcomingSchoolInterviews = useUpcomingSchoolInterviews();
   const { stats, loading, error, retry } = useMedicineDashboardStats();
   if (error) return <MedicineDataError onRetry={() => { void retry(); }} />;
   const firstName = (user?.user_metadata?.full_name as string | undefined)?.split(' ')[0] || 'there';
-  return <MedicineHomeView credits={credits} onStartInterview={onStartInterview} onOpenTab={onOpenTab} onOpenCredits={onOpenCredits} onOpenFeedback={onOpenFeedback} stats={stats} loading={loading} firstName={firstName} nextRealInterview={generalStats?.upcomingSchoolInterviews?.[0]} />;
+  return <MedicineHomeView credits={credits} onStartInterview={onStartInterview} onOpenTab={onOpenTab} onOpenCredits={onOpenCredits} onOpenFeedback={onOpenFeedback} stats={stats} loading={loading} firstName={firstName} nextRealInterview={upcomingSchoolInterviews[0]} />;
 }
 
 export function MedicineHomeView({ credits, onStartInterview, onOpenTab, onOpenCredits, onOpenFeedback, stats, loading=false, firstName='there', nextRealInterview }: Props & { stats?: MedicineDashboardStats; loading?: boolean; firstName?: string; nextRealInterview?: UpcomingSchoolInterview }) {
@@ -38,7 +39,9 @@ export function MedicineHomeView({ credits, onStartInterview, onOpenTab, onOpenC
   const recommended = INTERVIEW_TYPES['medicine-ethics-practice'];
   const latest = stats?.records?.[0];
   const scoredSessions = stats?.scoredSessions ?? stats?.records.filter(record => typeof record.total_score === 'number').length ?? 0;
-  const latestSummary = latest ? conciseFeedback(latest, getInterviewTypeConfig(latest.interview_type as InterviewTypeId).sections) : null;
+  // The list holds scores only; the newest record's written feedback arrives in full alongside it.
+  const latestFull = stats?.latestFeedback?.id === latest?.id ? stats?.latestFeedback : null;
+  const latestSummary = latest ? conciseFeedback(latestFull ?? { ...latest, detailed_feedback: latest.detailed_feedback ?? ({} as FeedbackRecord['detailed_feedback']) }, getInterviewTypeConfig(latest.interview_type as InterviewTypeId).sections) : null;
 
   if (loading || !stats) {
     return (

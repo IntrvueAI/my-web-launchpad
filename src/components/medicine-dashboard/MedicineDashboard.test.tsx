@@ -13,7 +13,7 @@ vi.mock('@/hooks/useMedicineDashboardStats', async (original) => ({
   useMedicineDashboardStats: () => ({ error: state.error, retry: state.retry, loading: false }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
-vi.mock('@/hooks/useDashboardStats', () => ({ useDashboardStats: () => ({ stats: {} }) }));
+vi.mock('@/hooks/useDashboardStats', () => ({ useDashboardStats: () => ({ stats: {} }), useUpcomingSchoolInterviews: () => [] }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {}, guestSupabase: {} }));
 vi.mock('@/components/feedback/FeedbackSummary', () => ({
   FeedbackSummary: ({ feedback }: { feedback: FeedbackRecord }) => <div data-feedback={feedback.id}>Assessment {feedback.id}</div>,
@@ -49,6 +49,16 @@ describe('Medicine dashboard feedback reliability', () => {
       expect(node.querySelector('[aria-label="Your last interview"] strong')?.textContent).toBe('Partial assessment');
       expect(node.textContent).toContain('Average across 1 scored session');
       expect(node.textContent).toContain("You've done 2 Medicine sessions");
+    });
+  });
+  it("shows the last interview's written feedback from the full record fetched alongside the score list", () => {
+    const summary = { ...record('latest', 14), detailed_feedback: undefined };
+    const full = { ...record('latest', 14), detailed_feedback: { overall: 'Clear structure.', band_assessment: '', strength: 'You weighed both sides before deciding.', next_step: 'Name the main risk first.' } } as FeedbackRecord;
+    const stats = { ...buildMedicineDashboardStats([summary]), latestFeedback: full };
+    render(<MedicineHomeView {...props} stats={stats} />, node => {
+      const card = node.querySelector('[aria-label="Your last interview"]')!;
+      expect(card.textContent).toContain('You weighed both sides before deciding.');
+      expect(card.textContent).toContain('Name the main risk first.');
     });
   });
   it('does not invent a score when no session is fully assessed', () => {

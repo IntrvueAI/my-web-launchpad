@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
-import { FeedbackService } from '@/services/FeedbackService';
-import { FeedbackRecord } from '@/types/interview';
+import { FeedbackService, type FeedbackSummaryRecord } from '@/services/FeedbackService';
 
 export interface SkillAverages {
   personalInsight: number | null;
@@ -41,7 +40,7 @@ export interface DashboardStats {
 
 const HISTORY_LIMIT = 60;
 
-const average = (records: FeedbackRecord[], key: keyof FeedbackRecord): number | null => {
+const average = (records: FeedbackSummaryRecord[], key: keyof FeedbackSummaryRecord): number | null => {
   const values = records
     .map((r) => r[key])
     .filter((v): v is number => typeof v === 'number');
@@ -138,7 +137,7 @@ export const useDashboardStats = () => {
     queryFn: async (): Promise<DashboardStats> => {
       const [summary, history, profileResult] = await Promise.all([
         FeedbackService.getProgressSummary(user!.id),
-        FeedbackService.getUserFeedbackHistory(user!.id, HISTORY_LIMIT),
+        FeedbackService.getUserFeedbackSummaries(user!.id, HISTORY_LIMIT),
         supabase
           .from('profiles')
           .select('school_interviews, schools, interview_date')
@@ -182,4 +181,28 @@ export const useDashboardStats = () => {
     stats: query.data,
     loading: query.isLoading,
   };
+};
+
+/** Just the upcoming school interviews from the profile, for pages that need nothing else. */
+export const useUpcomingSchoolInterviews = () => {
+  const { user } = useAuth();
+  const query = useQuery({
+    queryKey: ['upcoming-school-interviews', user?.id],
+    queryFn: async (): Promise<UpcomingSchoolInterview[]> => {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('school_interviews, schools, interview_date')
+        .eq('id', user!.id)
+        .maybeSingle();
+      if (error) throw error;
+      return buildUpcomingSchoolInterviews(resolveSchoolInterviews(
+        (data?.school_interviews as unknown as RawSchoolInterview[] | null) ?? null,
+        data?.schools ?? null,
+        data?.interview_date ?? null,
+      ));
+    },
+    enabled: !!user,
+    staleTime: 5 * 60_000,
+  });
+  return query.data ?? [];
 };
