@@ -57,7 +57,7 @@ function useBakeoffAudio() {
     const accessToken = sessionData.session?.access_token;
     if (!accessToken) throw new Error('Not authenticated');
 
-    const relayUrl = new URL('https://fjkuuzfuysemrofcmnvd.supabase.co/functions/v1/stt-bakeoff-relay');
+    const relayUrl = new URL('https://taomiruvnsmfbncxpodd.supabase.co/functions/v1/stt-bakeoff-relay');
     relayUrl.protocol = 'wss:';
     relayUrl.searchParams.set('token', accessToken);
 

@@ -49,7 +49,7 @@ export function useDeepgramMic() {
     mediaStreamRef.current = mediaStream;
 
     // Same project ref used by every other edge function call in this app (src/integrations/supabase/client.ts).
-    const relayUrl = new URL('https://fjkuuzfuysemrofcmnvd.supabase.co/functions/v1/deepgram-relay');
+    const relayUrl = new URL('https://taomiruvnsmfbncxpodd.supabase.co/functions/v1/deepgram-relay');
     relayUrl.protocol = 'wss:';
     relayUrl.searchParams.set('token', accessToken);
     relayUrl.searchParams.set('pauseMs', String(PAUSE_MS));
