@@ -15,7 +15,7 @@ import { PipCustomizationProvider } from "@/contexts/PipCustomizationContext";
 import { SecurityProvider } from "@/components/SecurityProvider";
 import { ClickSpark } from "@/components/ui/click-spark";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { Mail, Calendar } from "lucide-react";
+import { Mail } from "lucide-react";
 // Index (the landing page) stays a direct import — it's the most-visited route and should render
 // with zero loading flash. Everything else is lazy: admin tooling, auth, and the minigame demo are
 // only ever hit by a fraction of visitors, so there's no reason to ship their JS to everyone who
@@ -101,7 +101,7 @@ const AppContent = () => {
   
   // Check if current user is the admin who can bypass downtime
   const isAdminBypass = user?.email?.toLowerCase() === ADMIN_BYPASS_EMAIL;
-  const shouldShowDowntime = IS_SITE_DOWN && !isAdminBypass && getStoredProductLine() !== 'medicine';
+  const shouldShowDowntime = IS_SITE_DOWN && !isAdminBypass;
 
   return (
     <ClickSpark
@@ -127,24 +127,13 @@ const AppContent = () => {
               {/* Main message */}
               <div className="space-y-4">
                 <h1 className="text-2xl font-bold text-foreground">
-                  Service Ending for This Exam Cycle
+                  We'll Be Back Soon
                 </h1>
                 <p className="text-muted-foreground leading-relaxed">
-                  Thank you for choosing <span className="font-semibold text-primary">Intrvue.AI</span> to prepare for your interviews. We will be discontinuing our services for this exam cycle.
+                  <span className="font-semibold text-primary">Intrvue.AI</span> is currently undergoing scheduled maintenance. We're working hard to get things back up and will be back shortly — thanks for your patience.
                 </p>
               </div>
-              
-              {/* Shutdown date notice */}
-              <div className="bg-primary/10 border border-primary/20 rounded-lg p-4">
-                <div className="flex items-center justify-center gap-2 text-primary font-semibold">
-                  <Calendar className="w-5 h-5" />
-                  <span>Final Day: February 9th, 2026</span>
-                </div>
-                <p className="text-sm text-muted-foreground mt-2">
-                  All services will be unavailable after this date. We appreciate your support and wish all students the best in their academic journeys.
-                </p>
-              </div>
-              
+
               {/* Contact info */}
               <div className="pt-4 border-t border-border">
                 <p className="text-sm text-muted-foreground mb-3">
@@ -161,7 +150,7 @@ const AppContent = () => {
               
               {/* Footer note */}
               <p className="text-xs text-muted-foreground/70">
-                Thank you for being part of our journey! 💙
+                Thank you for your patience! 🛠️
               </p>
             </div>
           </div>
