@@ -69,3 +69,8 @@ verify_jwt = true
 # Public invitation redemption; all founder actions verify the caller inside the handler.
 [functions.mmi-guest-access]
 verify_jwt = false
+
+# Called by a pg_cron job (see migrations), not a signed-in user, so it checks its own
+# shared secret (UPTIME_CRON_SECRET) instead of a Supabase JWT.
+[functions.uptime-check]
+verify_jwt = false
