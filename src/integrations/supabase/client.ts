@@ -3,23 +3,41 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
 
-const SUPABASE_URL = "https://taomiruvnsmfbncxpodd.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRhb21pcnV2bnNtZmJuY3hwb2RkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MDY0OTcsImV4cCI6MjExMTM4MjQ5N30.Mz8V9iPhTblwntrjxFXD-mWum1vwCnQJmvKCb_vZFvI";
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+
+
+function isNewSupabaseApiKey(value: string): boolean {
+  return value.startsWith('sb_publishable_') || value.startsWith('sb_secret_');
+}
+
+function createSupabaseFetch(supabaseKey: string): typeof fetch {
+  return (input, init) => {
+    const headers = new Headers(
+      typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined,
+    );
+
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
+
+    // New Supabase API keys are opaque strings, not bearer JWTs.
+    if (isNewSupabaseApiKey(supabaseKey) && headers.get('Authorization') === `Bearer ${supabaseKey}`) {
+      headers.delete('Authorization');
+    }
+
+    headers.set('apikey', supabaseKey);
+    return fetch(input, { ...init, headers });
+  };
+}
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
-// Guest authentication lives only in this tab and never overwrites an ordinary
-// account's localStorage session. Enter/leave /guest-session with a full navigation.
-export const ACCOUNT_AUTH_STORAGE_KEY = 'sb-taomiruvnsmfbncxpodd-auth-token';
-const accountStorage = createRecoverableAuthStorage(localStorage, ACCOUNT_AUTH_STORAGE_KEY);
-const trialStorage = createRecoverableAuthStorage(sessionStorage, 'mmi:guest-auth:v1');
-export const clearLocalAuthSession = () => (isGuestDocument() ? trialStorage : accountStorage).clearSession();
-
-export const guestSupabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: { storage: trialStorage, storageKey: 'mmi:guest-auth:v1', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
-});
-export const supabase = isGuestDocument() ? guestSupabase : createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  global: {
+    fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
+  },
   auth: {
     storage: brokeredPreviewStorage(),
     persistSession: true,

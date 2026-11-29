@@ -1,4 +1,4 @@
-project_id = "taomiruvnsmfbncxpodd"
+project_id = "ixvsqszcbzkmfnyamayp"
 
 [functions.send-bug-report]
 verify_jwt = true
