@@ -14,7 +14,8 @@ vi.mock('@/hooks/useMedicineDashboardStats', async (original) => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/hooks/useDashboardStats', () => ({ useDashboardStats: () => ({ stats: {} }), useUpcomingSchoolInterviews: () => [] }));
-vi.mock('@/integrations/supabase/client', () => ({ supabase: {}, guestSupabase: {} }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
+vi.mock('@/integrations/supabase/authHelpers', () => ({ guestSupabase: {} }));
 vi.mock('@/components/feedback/FeedbackSummary', () => ({
   FeedbackSummary: ({ feedback }: { feedback: FeedbackRecord }) => <div data-feedback={feedback.id}>Assessment {feedback.id}</div>,
 }));

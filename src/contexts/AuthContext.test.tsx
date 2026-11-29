@@ -14,18 +14,23 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({
-  clearLocalAuthSession: vi.fn(),
   supabase: {
     auth: {
       onAuthStateChange: mocks.listen,
       getSession: mocks.getSession,
       signOut: mocks.signOut,
       signInWithPassword: mocks.signIn,
-      signInWithOAuth: mocks.google,
       signInWithOtp: mocks.otp,
       verifyOtp: mocks.verify,
     },
   },
+}));
+vi.mock("@/integrations/supabase/authHelpers", () => ({
+  clearLocalAuthSession: vi.fn(),
+  ACCOUNT_AUTH_STORAGE_KEY: "sb-test-auth-token",
+}));
+vi.mock("@/integrations/lovable", () => ({
+  lovable: { auth: { signInWithOAuth: mocks.google } },
 }));
 import { AuthProvider, useAuth } from "./AuthContext";
 let auth: ReturnType<typeof useAuth>,

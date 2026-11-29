@@ -22,10 +22,8 @@ vi.mock("@/hooks/useMedicineCredits", () => ({ useMedicineCredits: () => ({ cred
 vi.mock("@/hooks/useDashboardStats", () => ({
   useDashboardStats: () => ({ stats: { upcomingSchoolInterviews: [] } }),
 }));
-vi.mock("@/integrations/supabase/client", () => ({
-  supabase: {},
-  guestSupabase: {},
-}));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/integrations/supabase/authHelpers", () => ({ guestSupabase: {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 describe("Separate practice catalogues", () => {

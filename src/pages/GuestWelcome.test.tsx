@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const trialApi = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/guestTrials", async () => ({ ...(await vi.importActual<object>("@/lib/guestTrials")), trialApi }));
-vi.mock("@/integrations/supabase/client", () => ({ guestSupabase: { auth: { setSession: vi.fn() } } }));
+vi.mock("@/integrations/supabase/authHelpers", () => ({ guestSupabase: { auth: { setSession: vi.fn() } } }));
 import GuestWelcome from "./GuestWelcome";
 
 async function open(path: string, product: "medicine" | "11plus", failure?: Error) {

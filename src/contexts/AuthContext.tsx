@@ -7,11 +7,12 @@ import React, {
 } from "react";
 import { storedReferral } from "@/lib/creatorProgramme";
 import { User, Session } from "@supabase/supabase-js";
+import { supabase } from "@/integrations/supabase/client";
 import {
-  supabase,
   clearLocalAuthSession,
   ACCOUNT_AUTH_STORAGE_KEY,
-} from "@/integrations/supabase/client";
+} from "@/integrations/supabase/authHelpers";
+import { lovable } from "@/integrations/lovable";
 import { useQueryClient } from "@tanstack/react-query";
 import { signOutWithRecovery } from "@/lib/authSession";
 import { clearAuthReturn } from "@/lib/authReturn";
@@ -191,11 +192,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const signInWithGoogle = async () => {
     signingOut.current = false;
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: `${window.location.origin}/`,
-        },
+      const { error } = await lovable.auth.signInWithOAuth("google", {
+        redirect_uri: window.location.origin,
       });
       return { error };
     } catch {

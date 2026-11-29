@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { MedicineTheme } from "@/components/medicine-dashboard/MedicineTheme";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { guestSupabase } from "@/integrations/supabase/client";
+import { guestSupabase } from "@/integrations/supabase/authHelpers";
 import { FeedbackVersions } from "@/components/FeedbackVersions";
 import { INTERVIEW_TYPES } from "@/config/interviewTypes";
 import {

@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "12.2.12 (cd3cf9e)"
+    PostgrestVersion: "17.1"
   }
   public: {
     Tables: {
@@ -91,7 +91,6 @@ export type Database = {
       }
       feedback: {
         Row: {
-          annotations: Json | null
           clarity_of_thought_score: number | null
           created_at: string
           current_awareness_score: number | null
@@ -121,7 +120,6 @@ export type Database = {
           user_id: string
         }
         Insert: {
-          annotations?: Json | null
           clarity_of_thought_score?: number | null
           created_at?: string
           current_awareness_score?: number | null
@@ -151,7 +149,6 @@ export type Database = {
           user_id: string
         }
         Update: {
-          annotations?: Json | null
           clarity_of_thought_score?: number | null
           created_at?: string
           current_awareness_score?: number | null
@@ -315,7 +312,6 @@ export type Database = {
           id: string
           interview_date: string | null
           preferred_interview_type: string | null
-          school_interviews: Json
           schools: string[] | null
           updated_at: string
         }
@@ -326,7 +322,6 @@ export type Database = {
           id: string
           interview_date?: string | null
           preferred_interview_type?: string | null
-          school_interviews?: Json
           schools?: string[] | null
           updated_at?: string
         }
@@ -337,78 +332,62 @@ export type Database = {
           id?: string
           interview_date?: string | null
           preferred_interview_type?: string | null
-          school_interviews?: Json
           schools?: string[] | null
           updated_at?: string
         }
         Relationships: []
       }
-      interview_feedback_shares: {
+      rate_limits: {
         Row: {
+          endpoint: string
           id: string
-          user_id: string | null
-          user_email: string | null
-          session_reference: string | null
-          interview_type: string | null
-          rating: number | null
-          comment: string | null
-          share_transcript: boolean
-          transcript: string | null
-          created_at: string
+          request_count: number
+          user_id: string
+          window_start: string
         }
         Insert: {
+          endpoint: string
           id?: string
-          user_id?: string | null
-          user_email?: string | null
-          session_reference?: string | null
-          interview_type?: string | null
-          rating?: number | null
-          comment?: string | null
-          share_transcript?: boolean
-          transcript?: string | null
-          created_at?: string
+          request_count?: number
+          user_id: string
+          window_start?: string
         }
         Update: {
-          rating?: number | null
-          comment?: string | null
-          share_transcript?: boolean
-          transcript?: string | null
+          endpoint?: string
+          id?: string
+          request_count?: number
+          user_id?: string
+          window_start?: string
         }
         Relationships: []
       }
       user_feedback: {
         Row: {
-          admin_response: string | null
           category: string
           created_at: string
           id: string
-          message: string
+          message: Json
           status: string
-          subject: string | null
-          updated_at: string
-          user_id: string
+          subject: string
+          user_id: string | null
         }
         Insert: {
-          admin_response?: string | null
-          category?: string
+          category: string
           created_at?: string
           id?: string
-          message: string
+          message?: Json
           status?: string
-          subject?: string | null
-          updated_at?: string
-          user_id: string
+          subject: string
+          user_id?: string | null
         }
         Update: {
-          admin_response?: string | null
           category?: string
           created_at?: string
           id?: string
-          message?: string
+          message?: Json
           status?: string
-          subject?: string | null
-          updated_at?: string
-          user_id?: string
+          subject?: string
+          user_id?: string | null
         }
         Relationships: []
       }
@@ -417,7 +396,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      school_portal: { Args: { p_action: string; p_payload?: Json }; Returns: Json }
+      check_and_increment_rate_limit: {
+        Args: {
+          p_endpoint: string
+          p_max: number
+          p_user_id: string
+          p_window_minutes: number
+        }
+        Returns: boolean
+      }
       consume_credit: { Args: never; Returns: boolean }
       delete_user: { Args: never; Returns: undefined }
       generate_session_reference: { Args: never; Returns: string }
@@ -442,12 +429,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -471,11 +458,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -496,11 +483,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -521,11 +508,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -538,11 +525,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }

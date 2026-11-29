@@ -7,10 +7,8 @@ import {
 } from "./productLine";
 import { GUEST_INTERVIEW_IDS } from "./guestTrials";
 import { INTERVIEW_TYPES } from "@/config/interviewTypes";
-vi.mock("@/integrations/supabase/client", () => ({
-  supabase: {},
-  guestSupabase: {},
-}));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/integrations/supabase/authHelpers", () => ({ guestSupabase: {} }));
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();

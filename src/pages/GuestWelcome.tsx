@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MedicineTheme } from "@/components/medicine-dashboard/MedicineTheme";
-import { guestSupabase } from "@/integrations/supabase/client";
+import { guestSupabase } from "@/integrations/supabase/authHelpers";
 import { trialApi, TRIAL_BRAND, type TrialInvite, type TrialProduct } from "@/lib/guestTrials";
 import { ArrowRight, Clock, Sparkles } from "lucide-react";
 import { useParams } from "react-router-dom";

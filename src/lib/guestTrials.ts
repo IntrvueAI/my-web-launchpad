@@ -1,4 +1,5 @@
-import { guestSupabase, supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/integrations/supabase/client";
+import { guestSupabase } from "@/integrations/supabase/authHelpers";
 import { MEDICINE_LIVE_INTERVIEW_IDS, RETIRED_MEDICINE_INTERVIEW_IDS } from '@/config/interviewTypes';
 /** Beta invitations exist for each product; the server enforces which interviews each may start. */
 export type TrialProduct = "medicine" | "11plus";
