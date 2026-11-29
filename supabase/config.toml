@@ -1,5 +1,20 @@
 project_id = "taomiruvnsmfbncxpodd"
 
+[auth]
+site_url = "https://intrvue.ai"
+additional_redirect_urls = [
+  "https://intrvue.ai",
+  "https://intrvue-rebuild.vercel.app",
+  "https://mmipractice.co.uk",
+  "https://www.mmipractice.co.uk",
+]
+
+[auth.external.google]
+enabled = true
+client_id = "22576774414-ma60jogu1fqfjgq1vl469ppogsp062a3.apps.googleusercontent.com"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false
+
 [functions.send-bug-report]
 verify_jwt = true
 
