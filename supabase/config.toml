@@ -3,10 +3,11 @@ project_id = "taomiruvnsmfbncxpodd"
 [auth]
 site_url = "https://intrvue.ai"
 additional_redirect_urls = [
-  "https://intrvue.ai",
-  "https://intrvue-rebuild.vercel.app",
-  "https://mmipractice.co.uk",
-  "https://www.mmipractice.co.uk",
+  "https://intrvue.ai/**",
+  "https://www.intrvue.ai/**",
+  "https://intrvue-rebuild.vercel.app/**",
+  "https://mmipractice.co.uk/**",
+  "https://www.mmipractice.co.uk/**",
 ]
 
 [auth.external.google]
