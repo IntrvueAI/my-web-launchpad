@@ -13,6 +13,15 @@ import {
 
 type Pack = 2 | 3 | 5;
 
+/** Flip VITE_PAYMENTS_ENABLED=true once Stripe's live keys are back in place. */
+const PAYMENTS_ENABLED = import.meta.env.VITE_PAYMENTS_ENABLED === "true";
+
+const PaymentsUnavailableNotice: React.FC = () => (
+  <p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+    <strong>Payments are temporarily unavailable</strong> while we fix an issue with checkout. Please check back shortly — no credits will be charged in the meantime.
+  </p>
+);
+
 // 2 credits = one Maths/Logic/Current Affairs mock (£19.99), 3 credits = one full 11+ interview
 // (£29.99), 5 credits = one of each bundled with a small discount (£19.99 + £29.99 = £49.98 apart).
 const PACKS: { credits: Pack; priceCents: number; label: string; note?: string }[] = [
@@ -85,7 +94,7 @@ const MedicineCreditsStore: React.FC = () => {
           Medicine credits are separate from 11+ credits.
         </p>
       </div>
-      <OfferBanner offer={offer} />
+      {PAYMENTS_ENABLED ? <OfferBanner offer={offer} /> : <PaymentsUnavailableNotice />}
       <div className="grid gap-5 sm:grid-cols-2">
         {MEDICINE_OFFERS.map((item) => {
           const pack = MEDICINE_CREDIT_PACKS[item.id];
@@ -101,8 +110,16 @@ const MedicineCreditsStore: React.FC = () => {
               <CardContent className="flex flex-1 flex-col gap-4">
                 <Price pence={pack.amountPence} offer={offer} />
                 <p className="flex-1 text-sm text-muted-foreground">{item.detail}</p>
-                <Button className="w-full" onClick={() => void buy(item.id)} disabled={loadingPack !== null}>
-                  {loadingPack === item.id ? "Redirecting…" : `Buy ${medicineCreditsLabel(pack.credits).replace("Medicine ", "")}`}
+                <Button
+                  className="w-full"
+                  onClick={() => void buy(item.id)}
+                  disabled={!PAYMENTS_ENABLED || loadingPack !== null}
+                >
+                  {!PAYMENTS_ENABLED
+                    ? "Unavailable"
+                    : loadingPack === item.id
+                      ? "Redirecting…"
+                      : `Buy ${medicineCreditsLabel(pack.credits).replace("Medicine ", "")}`}
                 </Button>
               </CardContent>
             </Card>
@@ -145,7 +162,7 @@ const SchoolCreditsStore: React.FC = () => {
 
   return (
     <>
-      <div className="mb-6"><OfferBanner offer={offer} /></div>
+      <div className="mb-6">{PAYMENTS_ENABLED ? <OfferBanner offer={offer} /> : <PaymentsUnavailableNotice />}</div>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {PACKS.map((p) => (
           <Card key={p.credits} className="relative">
@@ -165,11 +182,13 @@ const SchoolCreditsStore: React.FC = () => {
               <Button
                 className="w-full"
                 onClick={() => handleBuy(p.credits)}
-                disabled={loadingPack !== null}
+                disabled={!PAYMENTS_ENABLED || loadingPack !== null}
               >
-                {loadingPack === p.credits
-                  ? "Redirecting…"
-                  : `Buy ${p.credits} credit${p.credits > 1 ? "s" : ""}`}
+                {!PAYMENTS_ENABLED
+                  ? "Unavailable"
+                  : loadingPack === p.credits
+                    ? "Redirecting…"
+                    : `Buy ${p.credits} credit${p.credits > 1 ? "s" : ""}`}
               </Button>
               <p className="text-xs text-muted-foreground">
                 Secure checkout via Stripe. You’ll be redirected to complete your purchase.
