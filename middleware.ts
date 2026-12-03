@@ -64,11 +64,11 @@ function setMetaContent(html: string, selector: RegExp, content: string): string
 }
 
 export const config = {
-  // Only route-style requests (no file extension) on either product domain — not JS/CSS/image
-  // assets, the og preview images themselves, or the SPA's own static icons.
-  matcher: [
-    "/((?!assets/|og/|lovable-uploads/|mmi-icon|favicon|robots\\.txt|sitemap\\.xml|.*\\.[\\w]+$).*)",
-  ],
+  // Only the two shapes that ever need their preview tags rewritten: the bare domain root (for
+  // mmipractice.co.uk) and a /r/:code referral link (on either domain). Every other route — the
+  // dashboard, auth, assets, everything else — never reaches this function at all, so normal app
+  // traffic has zero added latency or load from this file.
+  matcher: ["/", "/r/:code"],
 };
 
 export default async function middleware(request: Request) {
@@ -76,7 +76,11 @@ export default async function middleware(request: Request) {
   const host = url.hostname.replace(/^www\./, "").toLowerCase();
   const medicine = host === "mmipractice.co.uk" || host === "mmi.localhost";
   const referral = /^\/r\/[a-z0-9-]{3,24}\/?$/i.test(url.pathname);
-  if (!medicine && !referral) return; // intrvue.ai's own index.html already describes itself
+  const isRoot = url.pathname === "/" || url.pathname === "";
+  // Only the domain root and /r/:code need rewriting — every other route resolves to the same SPA
+  // shell either way, so touching it too would add an unnecessary extra fetch to every page view
+  // for no visible benefit (a deep link like /dashboard is never what gets shared for a preview).
+  if (!((medicine && isRoot) || referral)) return; // intrvue.ai's own index.html already describes itself
 
   const origin = await fetch(new URL("/index.html", url));
   if (!origin.ok) return;
