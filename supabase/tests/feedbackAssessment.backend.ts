@@ -82,6 +82,41 @@ describe("Evidence-grounded feedback", () => {
     expect(data.total_score).toBe(12);
     expect(Object.keys(data.detailed_feedback.evidence_quotes)).toHaveLength(4);
   });
+  it("caps, rather than nulls, the score when exactly one station was skipped or left open", () => {
+    const data = assessment();
+    for (const field of fields) data[field] = 5; // a perfect 20/20 run except for the gap below
+    const evidenceLog = [
+      { index: 1, outcome: "assessed" },
+      { index: 2, outcome: "assessed" },
+      { index: 3, outcome: "skipped", topic: "ethics-scenarios" },
+      { index: 4, outcome: "assessed" },
+      { index: 5, outcome: "assessed" },
+    ];
+    const result = groundAssessment(data, "medicine", transcript, evidenceLog, 5);
+    // 20/20 raw, but one of five stations (worth 4 points) earned no marks: capped at 16/20.
+    expect(result.total_score).toBe(16);
+    expect(result.detailed_feedback.completion_note).toContain("16/20");
+    expect(result.detailed_feedback.completion_note).toContain("Q3 (ethics scenarios)");
+  });
+  it("still scores — and clearly explains — an interview that ended well before the last station", () => {
+    const data = assessment();
+    for (const field of fields) data[field] = 5;
+    const evidenceLog = [
+      { index: 1, outcome: "assessed" },
+      { index: 2, outcome: "assessed" },
+    ];
+    const result = groundAssessment(data, "medicine", transcript, evidenceLog, 5);
+    // Only 2 of 5 stations reached: capped at 20 - 3*4 = 8/20, never a bare null/no-score result.
+    expect(result.total_score).toBe(8);
+    expect(result.detailed_feedback.completion_note).toContain("ended early");
+    expect(result.detailed_feedback.completion_note).toContain("final 3 stations");
+  });
+  it("leaves a fully-completed interview's scoring untouched (no evidence/targetQuestions supplied)", () => {
+    const data = { ...assessment(), total_score: 999 };
+    const result = groundAssessment(data, "medicine", transcript);
+    expect(result.total_score).toBe(12);
+    expect(result.detailed_feedback.completion_note).toBeUndefined();
+  });
   it("does not turn an unobserved skill into zero or an incomplete total into an admission band", () => {
     const data = assessment();
     data[fields[3]] = null;

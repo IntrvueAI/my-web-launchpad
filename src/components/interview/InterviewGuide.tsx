@@ -93,13 +93,13 @@ export function InterviewGuide({ audience, compact = false }: { audience: GuideA
             <Bullet>Then you have <strong>five minutes</strong> to talk it through with Clara. She asks follow-up questions, and an alert marks the final minute (with a sound, unless you turn timer sounds off).</Bullet>
             <Bullet>When the clock reaches zero, the station ends, even mid-sentence, just like a real MMI. Running out of time won't count against you.</Bullet>
             <Bullet>After the last station Clara says the interview is finished, and a message explains why it ended: time ran out, all the stations are done, or you asked to stop.</Bullet>
-            <Bullet>Select <strong>End interview</strong> any time to finish early. Your feedback covers what you said.</Bullet>
+            <Bullet>Select <strong>End interview</strong> any time to finish early. You still get feedback on what you said — a station you end early or skip just can't earn marks for itself, so your score is capped to reflect it, with a note explaining why.</Bullet>
           </ul>
         ) : (
           <ul className="space-y-2 text-base leading-relaxed">
             <Bullet>Clara starts with some questions about you, then moves on to questions where she wants to hear how you think. Think out loud. There are no trick answers.</Bullet>
             <Bullet>When she has asked her last question she says the interview is over, and a message explains why it ended.</Bullet>
-            <Bullet>Press <strong>End interview</strong> any time to finish early. Your feedback covers what you said.</Bullet>
+            <Bullet>Press <strong>End interview</strong> any time to finish early. You still get feedback on what you said — a question you end early or skip just can't earn marks for itself, so your score is capped to reflect it, with a note explaining why.</Bullet>
           </ul>
         )}
         <Note icon={<RefreshCw className="h-4 w-4" aria-hidden />}>

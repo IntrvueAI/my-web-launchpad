@@ -58,6 +58,52 @@ describe("Concise interview feedback", () => {
       Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
     }
   });
+  it("shows a capped score (not 'skills assessed') when a station was skipped, with the reason stated", () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const node = document.createElement("div");
+    document.body.append(node);
+    const root = createRoot(node);
+    const feedback: FeedbackData = {
+      total_score: 16,
+      pattern_recognition_score: 5,
+      logical_deduction_score: 5,
+      mathematical_logic_score: 5,
+      clarity_of_thought_score: null,
+      detailed_feedback: {
+        overall: "You reasoned clearly across the stations you completed.",
+        band_assessment: "Strong",
+        pattern_recognition: "Clear, specific reasoning throughout.",
+        logical_deduction: "Weighed more than one stakeholder.",
+        mathematical_logic: "Structured and easy to follow.",
+        clarity_of_thought: "Not assessed: there is not enough recorded evidence for this skill in this session.",
+        completion_note:
+          "Your score has been capped at 16/20 because Q3 (ethics scenarios) was not completed — no marks were available for it.",
+      },
+      questions_review: [
+        { index: 3, topic: "ethics-scenarios", question: "A scenario.", outcome: "skipped", skipped: true },
+      ],
+    };
+    try {
+      act(() =>
+        root.render(
+          <MemoryRouter>
+            <FeedbackSummary feedback={feedback} interviewType="medicine-mmi-practice" />
+          </MemoryRouter>,
+        ),
+      );
+      expect(node.textContent).toContain("16");
+      expect(node.textContent).toContain("Practice score");
+      expect(node.textContent).toContain("capped");
+      expect(node.textContent).toContain(
+        "Your score has been capped at 16/20 because Q3 (ethics scenarios) was not completed",
+      );
+      expect(node.textContent).not.toContain("Unassessed skills are not zero marks");
+    } finally {
+      act(() => root.unmount());
+      node.remove();
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    }
+  });
   it("shows the correct academic skills and keeps lengthy evidence behind disclosure controls", () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const node = document.createElement("div");

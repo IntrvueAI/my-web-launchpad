@@ -1,4 +1,10 @@
-# Per-domain link previews
+# Per-domain link previews (superseded — see middleware.ts)
+
+**This Worker was never actually wired up**: it needs the domain's DNS to be proxied through
+Cloudflare (step 3 below), and intrvue.ai / mmipractice.co.uk point straight at Vercel instead, so
+there was no zone to add the route to. The same rewrite now ships as `middleware.ts` at the
+project root, which runs on Vercel's own edge and deploys with every normal push — no dashboard
+step needed. Kept here only as a reference/fallback if the stack ever moves behind Cloudflare.
 
 `index.html` describes intrvue.ai (11+). Both domains serve that same file, and link scrapers
 don't run JavaScript, so a shared mmipractice.co.uk link would preview as intrvue.ai.

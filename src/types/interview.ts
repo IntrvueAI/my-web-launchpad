@@ -137,6 +137,9 @@ export interface DetailedFeedback {
   // Common feedback
   overall: string;
   band_assessment: string;
+  /** Set when the total score was capped because a station was skipped, incomplete, or never
+   *  reached — explains the cap so a low/partial score is never a silent mystery. */
+  completion_note?: string;
 }
 
 export interface AnswerCoaching {

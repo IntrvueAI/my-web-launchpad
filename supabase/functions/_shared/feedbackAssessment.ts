@@ -205,10 +205,26 @@ export function assessmentTranscript(
   return masked;
 }
 
+/**
+ * A station the candidate skipped outright, left open (DNF) when the interview ended, or that the
+ * plan called for but the transcript never reached at all — "ended early" and "skipped Q3" are the
+ * same shape of gap from here, so they share one cap formula below.
+ */
+function countMissingQuestions(evidence: any[], targetQuestions?: number): number {
+  if (!Number.isFinite(targetQuestions)) return 0;
+  const recorded = evidence.filter(
+    (e) => e?.outcome === "skipped" || e?.outcome === "incomplete",
+  ).length;
+  const unreached = Math.max(0, (targetQuestions as number) - evidence.length);
+  return recorded + unreached;
+}
+
 export function groundAssessment(
   data: Record<string, any>,
   subject: string,
   transcript: string,
+  evidence: any[] = [],
+  targetQuestions?: number,
 ) {
   const fields = assessmentFields(subject);
   const quotes: Record<string, string> = {};
@@ -231,13 +247,42 @@ export function groundAssessment(
         "Not assessed: there is not enough recorded evidence for this skill in this session.";
     }
   }
-  data.total_score = fields.every((field) => typeof data[field] === "number")
-    ? fields.reduce((total, field) => total + data[field], 0)
-    : null;
+
+  const missingQuestions = countMissingQuestions(evidence, targetQuestions);
+  if (missingQuestions > 0) {
+    // The interview was left incomplete (ended early, or a station was skipped). Still produce a
+    // real score rather than withholding it: a station with no marks counts as no marks for it,
+    // and the total is capped by how much of the circuit was actually attempted.
+    const maxTotalScore = fields.length * 5;
+    const rawTotal = fields.reduce(
+      (total, field) => total + (typeof data[field] === "number" ? data[field] : 0),
+      0,
+    );
+    const perQuestion = maxTotalScore / (targetQuestions as number);
+    const ceiling = Math.max(0, maxTotalScore - missingQuestions * perQuestion);
+    data.total_score = Math.round(Math.min(rawTotal, ceiling) * 10) / 10;
+
+    const missedLabels = evidence
+      .filter((e) => e?.outcome === "skipped" || e?.outcome === "incomplete")
+      .map((e) => `Q${e.index}${e.topic ? ` (${String(e.topic).replace(/-/g, " ")})` : ""}`);
+    const unreached = Math.max(0, (targetQuestions as number) - evidence.length);
+    if (unreached > 0)
+      missedLabels.push(unreached === 1 ? "the final station" : `the final ${unreached} stations`);
+
+    data.detailed_feedback.completion_note =
+      missingQuestions === 1
+        ? `Your score has been capped at ${data.total_score}/${maxTotalScore} because ${missedLabels[0] || "one station"} was not completed — no marks were available for it.`
+        : `Your score has been capped at ${data.total_score}/${maxTotalScore} because the interview ended early: ${missedLabels.join(", ")} were not completed, so no marks were available for them.`;
+  } else {
+    data.total_score = fields.every((field) => typeof data[field] === "number")
+      ? fields.reduce((total, field) => total + data[field], 0)
+      : null;
+    if (data.total_score === null)
+      data.detailed_feedback.band_assessment =
+        "Partial assessment: only skills supported by your recorded answers are scored.";
+  }
+
   data.detailed_feedback.evidence_quotes = quotes;
-  if (data.total_score === null)
-    data.detailed_feedback.band_assessment =
-      "Partial assessment: only skills supported by your recorded answers are scored.";
   delete data.score_evidence;
   return data;
 }

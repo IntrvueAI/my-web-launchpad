@@ -1042,6 +1042,10 @@ serve(
       // "questions asked / skipped" review the student sees.
       let evidence: any[] = [];
       let questionsReview: any[] = [];
+      // The station count this specific session was actually run with (schoolMode/full-MMI
+      // overrides already baked in by interview-brain) — the authoritative source for whether the
+      // candidate ended early or skipped a station, not a pack default re-derived here.
+      let targetQuestions: number | undefined;
       if (sessionReference) {
         const { data: sessionRow } = await supabaseAdmin
           .from("interview_sessions")
@@ -1050,6 +1054,7 @@ serve(
           .eq("user_id", userId)
           .maybeSingle();
         sessionDbId = (sessionRow as any)?.id ?? null;
+        targetQuestions = (sessionRow as any)?.engine_state?.targetQuestions;
         if (sessionRow?.evidence && Array.isArray(sessionRow.evidence)) {
           evidence = sessionRow.evidence;
 
@@ -1273,7 +1278,7 @@ serve(
         // Validate and ensure all required fields exist with proper types
         if (enginePack) {
           if (!feedbackData.detailed_feedback || typeof feedbackData.detailed_feedback !== 'object' || Array.isArray(feedbackData.detailed_feedback)) throw new Error('Missing detailed feedback');
-          groundAssessment(feedbackData, enginePack.subject, scoringTranscript);
+          groundAssessment(feedbackData, enginePack.subject, scoringTranscript, evidence, targetQuestions);
           if (focusedCoaching) {
             const raw = feedbackData.detailed_feedback.answer_coaching;
             // Personal experience must come from the candidate, never a generated biography.

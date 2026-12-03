@@ -61,9 +61,10 @@ export function FeedbackSummary({
   const assessedCount = sections.filter(
     (section) => typeof feedback[section.scoreField] === "number",
   ).length;
+  const completionNote = detail.completion_note;
   const hasTotal =
     typeof feedback.total_score === "number" &&
-    assessedCount === sections.length;
+    (assessedCount === sections.length || !!completionNote);
   const summary = conciseFeedback(feedback, sections);
   const medicine = interviewType.startsWith("medicine-");
   const focusedMedicine = !!getMedicinePractice(interviewType);
@@ -112,7 +113,7 @@ export function FeedbackSummary({
             /{hasTotal ? config.maxTotalScore : sections.length}
           </span>
           <p className="mt-1 text-xs font-medium">
-            {hasTotal ? "Practice score" : "Skills assessed"}
+            {hasTotal ? (completionNote ? "Practice score · capped" : "Practice score") : "Skills assessed"}
           </p>
         </div>
       </header>
@@ -207,7 +208,12 @@ export function FeedbackSummary({
             rubric, not a university mark or admission prediction.
           </p>
         )}
-        {!hasTotal && (
+        {completionNote && (
+          <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-400">
+            {completionNote}
+          </p>
+        )}
+        {!hasTotal && !completionNote && (
           <p className="mt-3 text-xs text-muted-foreground">
             Unassessed skills are not zero marks. A total is shown only when all
             four skills have enough evidence.

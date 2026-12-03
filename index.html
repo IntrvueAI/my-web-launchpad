@@ -33,7 +33,8 @@
 
     <!-- Link previews (WhatsApp, iMessage, Slack, LinkedIn, X). Defining every tag here stops the
          host injecting its own auto-generated screenshot. Both domains share this file, so the
-         MMI Practice preview needs a per-domain rewrite at the edge (see infra/cloudflare). -->
+         MMI Practice (and /r/:code referral) preview is rewritten at the edge for anyone who
+         doesn't match this file's own defaults — see middleware.ts at the project root. -->
     <meta property="og:site_name" content="intrvue.ai" />
     <meta property="og:title" content="intrvue.ai — practise the 11+ interview out loud" />
     <meta property="og:description" content="Spoken mock interviews with Clara, an AI interviewer, and feedback written for parents. For UK independent and grammar school 11+ interviews." />

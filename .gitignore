@@ -37,3 +37,5 @@ design-reference/*.mov
 design-reference/*.mp4
 design-reference/*.MOV
 design-reference/*.MP4
+.vercel
+.env*
