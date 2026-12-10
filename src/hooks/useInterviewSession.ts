@@ -86,6 +86,8 @@ interface UseInterviewSessionReturn {
   endReason: NonNullable<BrainResponse['uiState']['endReason']> | null;
   /** The candidate has answered or skipped at least one question in this interview. */
   answered: boolean;
+  /** Bumps each time Clara's own voice was caught echoing back through the microphone. */
+  echoIgnoredCount: number;
   /** When Clara's first line was sent in a new interview (null before, and for a rejoined one).
    *  Interviews that end within 15 seconds of this return their credits. */
   claraStartedAt: number | null;
@@ -151,6 +153,11 @@ export const useInterviewSession = (
   const [brainUiState, setBrainUiState] = useState<BrainResponse['uiState'] | null>(null);
   const [interviewComplete, setInterviewComplete] = useState(false);
   const interviewCompleteRef = useRef(false);
+  // Bumped each time Clara's own voice is caught coming back through the microphone and dropped
+  // before it ever becomes a transcript message — useCallQuality's own echo check only scans
+  // `messages`, so it can never see an echo filtered out here. This counter is the only way that
+  // check (and the "Clara can hear herself, try headphones" tip it shows) ever actually fires.
+  const [echoIgnoredCount, setEchoIgnoredCount] = useState(0);
   useEffect(() => { interviewCompleteRef.current = interviewComplete; }, [interviewComplete]);
   const [rejoinable, setRejoinable] = useState<{ id: string; reference: string } | null>(null);
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
@@ -483,6 +490,7 @@ export const useInterviewSession = (
     // Clara's own words coming back through the speakers are not an answer.
     if (source === 'speech' && overClara && looksLikeEcho(text, latestResponseRef.current)) {
       logDebug({ source: 'anam', kind: 'info', label: "Ignored Clara's own voice picked up by the microphone", detail: text });
+      setEchoIgnoredCount((n) => n + 1);
       return;
     }
     // Preview 'silent-reading': no answers while the station's reading time is running.
@@ -1045,6 +1053,7 @@ export const useInterviewSession = (
     // An interview server that predates this field does not say; assume answered so feedback is
     // never skipped. Before the first reply there is nothing to answer yet.
     answered: brainUiState ? brainUiState.answered ?? true : false,
+    echoIgnoredCount,
     claraStartedAt,
     setPushToTalkMode,
     flushPushToTalkTurn,

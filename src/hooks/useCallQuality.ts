@@ -24,6 +24,10 @@ interface Inputs {
   /** How long Clara's last reply took to arrive, in ms. */
   lastReplyMs: number | null;
   typing: boolean;
+  /** Bumps each time Clara's own voice was caught echoing back through the mic and dropped before
+   *  it could become a transcript message — the only way the "echo" tip below can ever fire, since
+   *  a dropped echo never shows up in `messages` for the check further down to find. */
+  echoIgnoredCount?: number;
 }
 
 export interface CallQuality {
@@ -35,7 +39,7 @@ export interface CallQuality {
 
 /** Measures the live interview on the student's device and suggests one fix at a time. */
 export function useCallQuality(inputs: Inputs): CallQuality {
-  const { active, videoRef, getPeerConnection, micStream, thinking, quietExpected, micListening, messages, lastReplyMs, typing } = inputs;
+  const { active, videoRef, getPeerConnection, micStream, thinking, quietExpected, micListening, messages, lastReplyMs, typing, echoIgnoredCount } = inputs;
   const [level, setLevel] = useState<ConnectionLevel>("unknown");
   const [details, setDetails] = useState<CallQuality["details"]>({ rttMs: null, lossPercent: null, fps: null });
   const [tip, setTip] = useState<TipKind | null>(null);
@@ -203,6 +207,17 @@ export function useCallQuality(inputs: Inputs): CallQuality {
   useEffect(() => {
     if (active && lastReplyMs !== null && lastReplyMs > 9000) offer("slow_reply");
   }, [active, lastReplyMs, offer]);
+
+  // Echoes caught and dropped before becoming a transcript message (see the field doc on
+  // echoIgnoredCount) never reach the messages-based check above — this is what actually surfaces
+  // the tip in practice, since a clean echo match is the common case, not the exception.
+  const echoSeen = useRef(0);
+  useEffect(() => {
+    if (!active) { echoSeen.current = 0; return; }
+    if (!echoIgnoredCount || echoIgnoredCount <= echoSeen.current) return;
+    echoSeen.current = echoIgnoredCount;
+    offer("echo");
+  }, [active, echoIgnoredCount, offer]);
 
   return { level, details, tip, dismissTip };
 }

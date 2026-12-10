@@ -1108,23 +1108,26 @@ export async function advanceAgent(prev: AgentState, req: AgentRequest, deps: Ag
     }
   }
 
-  // Never leave the avatar silent. If the model pulled a fresh question via next_problem but forgot
-  // to actually say it, read that question aloud — otherwise fall back to a warm opener / nudge.
-  if (!say.trim()) {
+  // Never leave a fetched question unasked. A model that calls next_problem and only speaks a bridge
+  // ("let's try something hard now...") passes the `!say.trim()` check below with content on the table,
+  // so that check alone can't catch it — the student is left with a promised question that never
+  // arrives. Compare normalised text rather than an exact substring: the model is asked to read the
+  // question verbatim and usually does, and re-asking a question the student already heard reads far
+  // worse than appending it once more never would.
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+  const freshQuestion = state.current && state.current.id !== questionBefore ? spokenQuestionPrompt(state.current) : '';
+  if (freshQuestion && !norm(say).includes(norm(freshQuestion))) {
+    say = say.trim() ? `${say.trim()} ${freshQuestion}` : freshQuestion;
+  } else if (!say.trim()) {
     // The client can retry the same turn without duplicating it. A generic nudge
     // here falsely implies we heard the answer and commits an unanswered turn.
     if (medicine && req.action === 'answer' && !reason && state.current?.id === questionBefore) {
       throw new InterviewResponseUnavailable();
     }
-    const freshQuestion = state.current && state.current.id !== questionBefore ? spokenQuestionPrompt(state.current) : '';
-    if (freshQuestion) {
-      say = freshQuestion;
-    } else {
-      const openers = deps.pack.openers ?? [];
-      say = req.action === 'start' && openers.length
-        ? openers[Math.floor(Math.random() * openers.length)]
-        : "Take your time — whenever you're ready, talk me through your thinking.";
-    }
+    const openers = deps.pack.openers ?? [];
+    say = req.action === 'start' && openers.length
+      ? openers[Math.floor(Math.random() * openers.length)]
+      : "Take your time — whenever you're ready, talk me through your thinking.";
   }
 
   // Every way of entering a Medicine station (tools, forced warm-up exit, skip,

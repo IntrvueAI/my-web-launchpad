@@ -110,6 +110,12 @@ export const InterviewPlatformV2: React.FC<InterviewPlatformProps> = ({
     micHold
   } = useInterviewSessionV2(videoRef, interviewType);
 
+  // Clara's bridge lines between questions ("let's try something hard now...") don't ask anything,
+  // so a student waiting to speak can't tell whether she's still mid-thought or genuinely done and
+  // expecting just a brief "okay" to move on. Surface that explicitly instead of leaving it ambiguous.
+  const lastClaraLine = [...chatHistory].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+  const awaitingAcknowledgementOnly = !!lastClaraLine.trim() && !lastClaraLine.includes('?');
+
   useEffect(() => {
     if (engineDriven && interviewComplete && isStreaming) {
       setHighlightEnd(true);
@@ -345,13 +351,19 @@ export const InterviewPlatformV2: React.FC<InterviewPlatformProps> = ({
     });
   }, []);
 
+  // setMicMuted/setPushToTalkMode are deliberately left out of the deps below: both are rebuilt
+  // every render (useDeepgramMic returns a fresh object each render, which is one of setMicMuted's
+  // own deps), so including them made this effect re-fire on almost every render during active
+  // speech — forcing setPttHeld(false) + re-muting a few hundred ms into every push-to-talk hold,
+  // which is why holding the talk button only ever seemed to register for a split second.
   useEffect(() => {
     if (!isStreaming) return;
     setPushToTalkMode(pushToTalk && !typeMode);
     if (typeMode) { setPttHeld(false); setMicMuted(true); return; }
     if (pushToTalk) { setPttHeld(false); setMicMuted(true); }
     else setMicMuted(!isAudioEnabled);
-  }, [typeMode, pushToTalk, isStreaming, isAudioEnabled, setMicMuted, setPushToTalkMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typeMode, pushToTalk, isStreaming, isAudioEnabled]);
 
   const pttStart = useCallback(() => {
     if (!pushToTalk || !isStreaming) return;
@@ -528,6 +540,13 @@ export const InterviewPlatformV2: React.FC<InterviewPlatformProps> = ({
                   {isStreaming && liveCaption && !micHold && (
                     <span className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[85%] rounded-full bg-black/60 px-4 py-2 text-xs text-white/90 truncate">
                       {liveCaption}
+                    </span>
+                  )}
+                  {/* Clara just bridged ("let's try something hard now...") without asking anything —
+                      make it explicit that a plain "okay" is enough, rather than leaving a silent gap. */}
+                  {isStreaming && !micHold && !liveCaption && !pushToTalk && awaitingAcknowledgementOnly && (
+                    <span role="status" className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[90%] rounded-full bg-black/65 px-4 py-2 text-center text-xs font-semibold text-white">
+                      No question yet — just say "okay" or "ready" to continue.
                     </span>
                   )}
 

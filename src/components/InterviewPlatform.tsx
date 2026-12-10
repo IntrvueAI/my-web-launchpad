@@ -177,7 +177,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     brainUiState,
     interviewComplete,
     stationTimer, beginResponse, rejoinable, rejoin, micStream, getPeerConnection, lastReplyMs,
-    micHold, claraSpeaking, endReason, answered, claraStartedAt
+    micHold, claraSpeaking, endReason, answered, claraStartedAt, echoIgnoredCount
   } = useInterviewSession(videoRef, interviewType, lab);
   // Connection and microphone quality, measured on this device, with one suggestion at a time.
   const quality = useCallQuality({
@@ -191,6 +191,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     messages: chatHistory,
     lastReplyMs,
     typing: typeMode,
+    echoIgnoredCount,
   });
   useEffect(() => {
     if (!quality.tip) return;
@@ -570,13 +571,19 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
 
   // Keep the actual mic state in sync with the mode: type mode => muted (typed answers only);
   // PTT on => muted until held; otherwise => whatever the normal mic button says.
+  // setMicMuted/setPushToTalkMode are deliberately left out of the deps below: both are rebuilt
+  // every render (sessionLogger, one of setMicMuted's own deps, returns a fresh object each time),
+  // so including them made this effect re-fire on almost every render during active speech —
+  // forcing setPttHeld(false) + re-muting a few hundred ms into every push-to-talk hold, which is
+  // why holding the talk button only ever seemed to register for a split second.
   useEffect(() => {
     if (!isStreaming) return;
     setPushToTalkMode(pushToTalk && !typeMode);
     if (typeMode) { setPttHeld(false); setMicMuted(true, 'typing'); return; }
     if (pushToTalk) { setPttHeld(false); setMicMuted(true, 'push_to_talk'); }
     else setMicMuted(!isAudioEnabled, 'user');
-  }, [typeMode, pushToTalk, isStreaming, isAudioEnabled, setMicMuted, setPushToTalkMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typeMode, pushToTalk, isStreaming, isAudioEnabled]);
 
   const pttStart = useCallback(() => {
     if (!pushToTalk || !isStreaming || typeMode) return;
@@ -642,6 +649,12 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  // Clara's bridge lines between questions ("let's try something hard now...") don't ask anything,
+  // so a student waiting to speak can't tell whether she's still mid-thought or genuinely done and
+  // expecting just a brief "okay" to move on. Surface that explicitly instead of leaving it ambiguous.
+  const lastClaraLine = [...chatHistory].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+  const awaitingAcknowledgementOnly = !!lastClaraLine.trim() && !lastClaraLine.includes('?');
 
   return (
     <div ref={rootRef}><MedicineTheme enabled={interviewType.category === 'medicine'} live={!readableRoom}><div className="min-h-screen bg-background text-foreground overflow-y-auto">
@@ -740,7 +753,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                       <Button size="sm" variant="secondary" onClick={sendNow}>Send now</Button>
                     </span>
                   ) : (
-                    <span role="status" className="text-muted-foreground">{micHold ? 'Clara is introducing herself. Your microphone opens when she finishes.' : isThinking ? 'Clara is considering your answer…' : 'Take your time. You can speak or type.'}</span>
+                    <span role="status" className="text-muted-foreground">{micHold ? 'Clara is introducing herself. Your microphone opens when she finishes.' : isThinking ? 'Clara is considering your answer…' : awaitingAcknowledgementOnly ? "No question yet — Clara's just getting ready. A quick \"okay\" or \"ready\" is all she needs to continue." : 'Take your time. You can speak or type.'}</span>
                   )}
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="outline" disabled={isThinking || !chatHistory.some(m=>m.role==='assistant')} onClick={()=>void repeatLastResponse()}>Repeat last response</Button>

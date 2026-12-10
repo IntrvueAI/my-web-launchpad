@@ -139,6 +139,33 @@ describe('LLM-driven agent', () => {
     expect(r.state.questionIndex).toBe(1); // phase/progress advances
   });
 
+  it('guarantees a freshly fetched question is actually spoken, even if the model only speaks a bridge', async () => {
+    // Reproduces a real observed failure: the model announces a transition ("let's try something
+    // hard now...") and calls next_problem, but the question itself never arrives in any turn's
+    // spoken content — the station is left promised but never asked.
+    const bridgeOnlyWithTool: ChatResult = {
+      content: "Let's try something hard now...",
+      toolCalls: [{ id: 'c1', name: 'next_problem', args: { outcome: 'correct_method', method_quality: 'sound' } }],
+      raw: [{ id: 'c1', type: 'function', function: { name: 'next_problem', arguments: JSON.stringify({ outcome: 'correct_method', method_quality: 'sound' }) } }],
+    };
+    const queue: ChatResult[] = [
+      say('Hi! Warm-up question?'),
+      tool('next_problem', {}), // fetch Q1
+      say('Here is your first problem.'),
+      bridgeOnlyWithTool, // logs Q1, fetches Q2, but speaks only a bridge — never the question itself
+      say(''), // model has nothing more to add this turn
+    ];
+    const deps: AgentDeps = { bank: BANK, pack: mathsPack, chat: fakeChat(queue) };
+    let r = await advanceAgent({ ...initAgentState({ subject: 'maths', mode: 'mock', pack: mathsPack, seed: 5 }), welcomed: true }, { action: 'start' }, deps);
+    r = await advanceAgent(r.state, { action: 'answer', studentText: 'ready' }, deps);
+    const q1 = r.state.current!.id;
+    r = await advanceAgent(r.state, { action: 'answer', studentText: '56' }, deps);
+
+    expect(r.state.current!.id).not.toBe(q1); // Q2 is now on the table
+    expect(r.say).toContain("Let's try something hard now..."); // the bridge is preserved
+    expect(r.say).toContain(r.state.current!.question); // but the fetched question is ALWAYS actually asked
+  });
+
   it('records a skip when the model marks the current problem skipped', async () => {
     const queue: ChatResult[] = [
       say('Hi! Warm-up question?'),
