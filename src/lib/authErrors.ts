@@ -19,10 +19,11 @@ export function authErrorMessage(error: unknown): string {
 export const GOOGLE_SIGN_IN_AVAILABLE =
   import.meta.env.VITE_GOOGLE_SIGN_IN_ENABLED !== "false";
 
-// Email delivery remains blocked by the sender domain's DNS verification.
-// Turn on only after a real Supabase authentication email is accepted.
+// Sender domain DNS (SPF/DKIM/MX on send.intrvue.ai + DKIM on the root) is verified and a real
+// signup confirmation email was sent successfully in production. Keep an explicit off switch for
+// a future provider outage.
 export const EMAIL_SIGN_IN_AVAILABLE =
-  import.meta.env.VITE_EMAIL_SIGN_IN_ENABLED === "true";
+  import.meta.env.VITE_EMAIL_SIGN_IN_ENABLED !== "false";
 
 export function passwordResetErrorMessage(error: unknown): string {
   const failure = error as { code?: string; status?: number } | null;
