@@ -15,6 +15,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { signOutWithRecovery } from "@/lib/authSession";
 import { clearAuthReturn } from "@/lib/authReturn";
+import { rememberPendingConsent, takePendingConsent, type PendingConsent } from "@/lib/pendingConsent";
 import { isGuestDocument } from "@/lib/site";
 
 interface AuthContextType {
@@ -27,9 +28,10 @@ interface AuthContextType {
     email: string,
     password: string,
     fullName?: string,
+    consent?: PendingConsent,
   ) => Promise<{ error: any }>;
   signIn: (email: string, password: string) => Promise<{ error: any }>;
-  signInWithGoogle: () => Promise<{ error: any }>;
+  signInWithGoogle: (consent?: PendingConsent) => Promise<{ error: any }>;
   sendSignInCode: (email: string) => Promise<{ error: any }>;
   verifySignInCode: (email: string, token: string) => Promise<{ error: any }>;
   signOut: () => Promise<{ error: any }>;
@@ -88,6 +90,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           new Date(session.user.created_at).getTime() > Date.now() - 10000; // Within 10 seconds
         if (isNewUser && !session.user.app_metadata?.mmi_guest_trial) {
           setShowPostSignupForm(true);
+          // Google can't pass consent through its OAuth redirect; this is also the backstop for
+          // email sign-up, whose handle_new_user trigger normally sets it at row-creation time.
+          const consent = takePendingConsent();
+          if (consent) {
+            void supabase
+              .from("profiles")
+              .update({
+                terms_accepted_version: consent.termsAcceptedVersion,
+                privacy_accepted_version: consent.privacyAcceptedVersion,
+                terms_accepted_at: new Date().toISOString(),
+                marketing_opt_in: consent.marketingOptIn,
+              })
+              .eq("id", session.user.id);
+          }
         }
       }
 
@@ -137,13 +153,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [cache]);
 
-  const signUp = async (email: string, password: string, fullName?: string) => {
+  const signUp = async (
+    email: string,
+    password: string,
+    fullName?: string,
+    consent?: PendingConsent,
+  ) => {
     signingOut.current = false;
     const redirectUrl = `${window.location.origin}/`;
 
     // A creator link this browser arrived with travels with the new account, so it still counts
     // when the confirmation email is opened on another device.
     const referral = storedReferral();
+    // Google can't carry this through its OAuth round-trip (see pendingConsent.ts), but email
+    // sign-up can pass it straight through to the handle_new_user trigger via raw_user_meta_data.
+    if (consent) rememberPendingConsent(consent);
     const { error } = await supabase.auth.signUp({
       email,
       password,
@@ -152,6 +176,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         data: {
           full_name: fullName,
           ...(referral ? { referral_code: referral } : {}),
+          ...(consent
+            ? {
+                terms_accepted_version: consent.termsAcceptedVersion,
+                privacy_accepted_version: consent.privacyAcceptedVersion,
+                marketing_opt_in: consent.marketingOptIn,
+              }
+            : {}),
         },
       },
     });
@@ -188,8 +219,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return { error };
   };
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (consent?: PendingConsent) => {
     signingOut.current = false;
+    if (consent) rememberPendingConsent(consent);
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",

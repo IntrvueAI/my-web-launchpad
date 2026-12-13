@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { sanitizeErrorMessage, authRateLimiter } from '@/utils/secureErrorHandler';
 import { recordAuthFailure, recordRateLimit } from '@/utils/securityMonitor';
+import type { PendingConsent } from '@/lib/pendingConsent';
 
 export const useSimpleAuth = () => {
   const { signIn, signUp, signOut, resetPassword } = useAuth();
@@ -46,9 +47,9 @@ export const useSimpleAuth = () => {
     }
   }, [signIn, toast]);
 
-  const handleSignUp = useCallback(async (email: string, password: string, fullName?: string) => {
+  const handleSignUp = useCallback(async (email: string, password: string, fullName?: string, consent?: PendingConsent) => {
     const identifier = `signup_${email}`;
-    
+
     if (authRateLimiter.isRateLimited(identifier)) {
       recordRateLimit(identifier, 'signup');
       toast({
@@ -60,9 +61,9 @@ export const useSimpleAuth = () => {
     }
 
     authRateLimiter.recordAttempt(identifier);
-    
+
     try {
-      const result = await signUp(email, password, fullName);
+      const result = await signUp(email, password, fullName, consent);
       if (result.error) {
         recordAuthFailure(email, sanitizeErrorMessage(result.error));
         toast({

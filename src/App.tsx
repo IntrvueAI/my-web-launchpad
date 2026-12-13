@@ -15,6 +15,7 @@ import { PipCustomizationProvider } from "@/contexts/PipCustomizationContext";
 import { SecurityProvider } from "@/components/SecurityProvider";
 import { ClickSpark } from "@/components/ui/click-spark";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import { Mail } from "lucide-react";
 // Index (the landing page) stays a direct import — it's the most-visited route and should render
 // with zero loading flash. Everything else is lazy: admin tooling, auth, and the minigame demo are
@@ -64,6 +65,8 @@ const ReferralLanding = lazy(() => import("./pages/ReferralLanding"));
 const RedeemCode = lazy(() => import("./pages/RedeemCode"));
 const InterviewGuidePage = lazy(() => import("./pages/InterviewGuidePage"));
 const AdminLogs = lazy(() => import("./pages/AdminLogs"));
+const Privacy = lazy(() => import("./pages/Privacy"));
+const Terms = lazy(() => import("./pages/Terms"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const MinigameSection = lazy(() => import("@/components/MinigameSection").then((m) => ({ default: m.MinigameSection })));
 
@@ -209,6 +212,8 @@ const AppContent = () => {
               <Route path="/redeem" element={<RedeemCode />} />
               <Route path="/interview-guide" element={<InterviewGuidePage />} />
               <Route path="/admin/logs" element={<AdminLogs />} />
+              <Route path="/privacy" element={<Privacy />} />
+              <Route path="/terms" element={<Terms />} />
               {/* Temporary standalone demo route for the practice minigames */}
               <Route
                 path="/minigames"
@@ -223,6 +228,7 @@ const AppContent = () => {
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
+          <SiteFooter />
           <MedicineFeedbackDock />
         </BrowserRouter>
       </div>

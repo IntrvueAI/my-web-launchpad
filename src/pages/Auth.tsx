@@ -19,7 +19,10 @@ import {
   CardHeader,
 } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { COMPANY } from "@/config/company";
+import type { PendingConsent } from "@/lib/pendingConsent";
 import { useEffect } from "react";
 import {
   validateEmail,
@@ -51,6 +54,13 @@ const Auth = () => {
   );
   const [resetEmail, setResetEmail] = useState("");
   const [resetSent, setResetSent] = useState(false);
+  const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const consent: PendingConsent = {
+    termsAcceptedVersion: COMPANY.termsDate,
+    privacyAcceptedVersion: COMPANY.privacyPolicyDate,
+    marketingOptIn,
+  };
 
   const { user, signInWithGoogle } = useAuth();
   const {
@@ -121,7 +131,13 @@ const Auth = () => {
     const sanitizedEmail = sanitizeInput(email);
     const sanitizedName = sanitizeInput(fullName);
 
-    const { error } = await authSignUp(sanitizedEmail, password, sanitizedName);
+    if (!agreedToTerms) {
+      setError("Please confirm you are the parent or guardian and agree to the Terms of Service.");
+      setLoading(false);
+      return;
+    }
+
+    const { error } = await authSignUp(sanitizedEmail, password, sanitizedName, consent);
     if (!error) {
       setEmail("");
       setPassword("");
@@ -163,12 +179,16 @@ const Auth = () => {
     setLoading(false);
   };
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (requireConsent: boolean) => {
+    if (requireConsent && !agreedToTerms) {
+      setError("Please confirm you are the parent or guardian and agree to the Terms of Service.");
+      return;
+    }
     setLoading(true);
     setError(null);
     if (showForgotPassword) rememberAuthReturn("/reset-password");
 
-    const { error } = await signInWithGoogle();
+    const { error } = await signInWithGoogle(requireConsent ? consent : undefined);
     if (error) {
       setError(error.message || "Failed to sign in with Google");
     }
@@ -246,7 +266,7 @@ const Auth = () => {
 
                 {!EMAIL_SIGN_IN_AVAILABLE && GOOGLE_SIGN_IN_AVAILABLE && (
                   <Button
-                    onClick={handleGoogleSignIn}
+                    onClick={() => handleGoogleSignIn(false)}
                     className="w-full min-h-[44px]"
                     disabled={loading}
                   >
@@ -323,7 +343,7 @@ const Auth = () => {
                   {EMAIL_SIGN_IN_AVAILABLE && <EmailCodeSignIn />}
                   {GOOGLE_SIGN_IN_AVAILABLE && (
                     <Button
-                      onClick={handleGoogleSignIn}
+                      onClick={() => handleGoogleSignIn(false)}
                       variant="outline"
                       className="w-full min-h-[44px]"
                       disabled={loading}
@@ -416,12 +436,67 @@ const Auth = () => {
                 </TabsContent>
 
                 <TabsContent value="signup" className="space-y-4">
+                  <div className="space-y-3 rounded-md border p-3">
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="signup-consent"
+                        checked={agreedToTerms}
+                        onCheckedChange={(checked) =>
+                          setAgreedToTerms(checked === true)
+                        }
+                        className="mt-0.5"
+                      />
+                      <Label
+                        htmlFor="signup-consent"
+                        className="text-sm font-normal leading-snug"
+                      >
+                        I am 18 or over, I am the parent or legal guardian of
+                        the child I will add, and I agree to the{" "}
+                        <a
+                          href="/terms"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                        >
+                          Terms of Service
+                        </a>{" "}
+                        and have read the{" "}
+                        <a
+                          href="/privacy"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                        >
+                          Privacy Policy
+                        </a>
+                        .
+                      </Label>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="signup-marketing"
+                        checked={marketingOptIn}
+                        onCheckedChange={(checked) =>
+                          setMarketingOptIn(checked === true)
+                        }
+                        className="mt-0.5"
+                      />
+                      <Label
+                        htmlFor="signup-marketing"
+                        className="text-sm font-normal leading-snug text-muted-foreground"
+                      >
+                        Send me occasional emails about new features and
+                        offers (optional — you can unsubscribe anytime).
+                      </Label>
+                    </div>
+                  </div>
+
                   {GOOGLE_SIGN_IN_AVAILABLE && (
                     <Button
-                      onClick={handleGoogleSignIn}
+                      onClick={() => handleGoogleSignIn(true)}
                       variant="outline"
                       className="w-full min-h-[44px]"
-                      disabled={loading}
+                      disabled={loading || !agreedToTerms}
                     >
                       <svg className="w-5 h-5 mr-2" viewBox="0 0 24 24">
                         <path
@@ -503,7 +578,7 @@ const Auth = () => {
                       <Button
                         type="submit"
                         className="w-full min-h-[44px]"
-                        disabled={loading}
+                        disabled={loading || !agreedToTerms}
                       >
                         {loading ? "Creating account..." : "Create Account"}
                       </Button>
