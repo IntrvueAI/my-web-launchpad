@@ -31,6 +31,7 @@ import { useAdminStatus } from '@/hooks/useAdminStatus';
 import { DebugConsole } from './interview/DebugConsole';
 import { AcademicWorkpad, emptyReasoningNotes, type ReasoningNotes } from './interview/AcademicWorkpad';
 import { InterviewDeviceCheck } from './interview/InterviewDeviceCheck';
+import { PreSessionPrivacyNotice } from './interview/PreSessionPrivacyNotice';
 import { getMedicinePilot } from '@/interview/subjects/medicine/pilots';
 import { InterviewEndDialog, type EndReason } from './interview/InterviewEndDialog';
 import { InterviewGuideButton } from './interview/InterviewGuideButton';
@@ -739,6 +740,7 @@ export const InterviewPlatform: React.FC<InterviewPlatformProps> = ({
                   sessionStatus={sessionStatus}
                   error={error}
                 />
+                {sessionStatus !== 'connecting' && !isStreaming && <PreSessionPrivacyNotice />}
                 {sessionStatus !== 'connecting' && !isStreaming && <InterviewDeviceCheck />}
                 {sessionStatus !== 'connecting' && !isStreaming && (
                   <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">

@@ -198,6 +198,7 @@ Segment to analyze:`;
           temperature: 0,
           max_tokens: 2000,
           response_format: { type: "json_object" },
+          store: false,
         };
 
         try {
@@ -297,6 +298,7 @@ CRITICAL: You MUST provide exactly 30-35 annotations to give thorough feedback c
       temperature: 0,
       max_tokens: 3000,
       response_format: { type: "json_object" },
+      store: false,
     };
 
     try {
@@ -1177,6 +1179,7 @@ serve(
         ],
         temperature: 0,
         response_format: enginePack ? assessmentResponseFormat(enginePack.subject, focusedCoaching, personalReflection) : { type: "json_object" },
+        store: false,
       };
 
       // Add security headers
@@ -1560,6 +1563,7 @@ serve(
             ],
             temperature: 0,
             response_format: { type: "json_object" },
+            store: false,
           } as const;
           const backupRes = await fetch(
             "https://api.openai.com/v1/chat/completions",
@@ -1608,6 +1612,7 @@ serve(
             },
           ],
           max_tokens: 350,
+          store: false,
         };
 
         console.log("Generating overall improvement feedback...");

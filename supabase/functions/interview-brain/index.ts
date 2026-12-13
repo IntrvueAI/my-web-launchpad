@@ -127,6 +127,7 @@ const chat: ChatComplete = async ({ messages, tools }) => {
       tool_choice: "auto",
       temperature: 0.7,
       max_tokens: 400,
+      store: false,
     }),
   }, { signal: AbortSignal.timeout(30_000), attemptTimeoutMs: 20_000 });
   if (!resp.ok) {

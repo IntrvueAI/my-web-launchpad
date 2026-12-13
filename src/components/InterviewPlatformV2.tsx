@@ -13,6 +13,7 @@ import { Play, Square, Mic, MicOff, RotateCcw, Eye, EyeOff, Keyboard, Send } fro
 import { InterviewTimer } from './InterviewTimer';
 import { InterviewType, getDefaultInterviewType } from '@/config/interviewTypes';
 import { InterviewSetup, SetupChoice } from './InterviewSetup';
+import { PreSessionPrivacyNotice } from './interview/PreSessionPrivacyNotice';
 import { ShareFeedbackBox } from './ShareFeedbackBox';
 import { getSubjectPack } from '@/interview/subjects';
 import { useAdminStatus } from '@/hooks/useAdminStatus';
@@ -587,6 +588,8 @@ export const InterviewPlatformV2: React.FC<InterviewPlatformProps> = ({
                     </div>
                   )}
                 </div>
+
+                {!isStreaming && <PreSessionPrivacyNotice />}
 
                 {isStreaming && typeMode && (
                   <form
