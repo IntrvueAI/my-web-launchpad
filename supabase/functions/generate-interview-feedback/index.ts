@@ -1,7 +1,7 @@
 import { authorizeGuestInterview } from '../_shared/guestTrials.ts';
 import { withJson, HttpError } from "../_shared/http.ts";
 import { fetchWithProviderRetry, providerBillingFailure, PROVIDER_BILLING_EVENT } from "../_shared/providerRetry.ts";
-import { assessmentResponseFormat, assessmentTranscript, groundAssessment, groundedAnnotations, groundAnswerCoaching, FOCUSED_COACHING_INSTRUCTIONS, PERSONAL_REFLECTION_COACHING } from "../_shared/feedbackAssessment.ts";
+import { assessmentResponseFormat, assessmentTranscript, groundAssessment, groundedAnnotations, groundAnswerCoaching, FOCUSED_COACHING_INSTRUCTIONS, PERSONAL_REFLECTION_COACHING, MULTI_QUESTION_COACHING_INSTRUCTIONS } from "../_shared/feedbackAssessment.ts";
 import { asksToClarifyTask, publicQuestionPrompt } from './_shared/engine/publicPrompt.ts';
 import { MEDICINE_PRACTICE_MODES, getMedicinePractice, packForMedicinePractice } from './_shared/subjects/medicine/practiceModes.ts';
 import { censorFeedback, censorTranscript } from './_shared/shared/transcript.ts';
@@ -1157,9 +1157,12 @@ serve(
       const scoringTranscript = enginePack ? assessmentTranscript(sanitizedTranscription, text => asksToClarifyTask(text) || /^(?:(?:please |can we |could we )?(?:stop|end)(?: the interview| the session| here| now)?|(?:sorry[, ]+)?(?:i can(?:not|'t) hear you|can you hear me|is my (?:mic|microphone) working))[.!?]*$/i.test(text)) : sanitizedTranscription;
       const focusedCoaching = !!getMedicinePractice(interviewType);
       const personalReflection = interviewType === 'medicine-motivation-practice';
+      // Multi-question engine-driven interviews (11+, maths, logic, current-affairs, medicine-MMI)
+      // get a per-question "go deeper" coaching entry instead of the single-station version above.
+      const multiQuestionCoaching = !!enginePack && !focusedCoaching;
       const systemPrompt = (enginePack
         ? buildEngineDrivenSystemPrompt(enginePack)
-        : getSystemPrompt(interviewType || "11-plus", scoringSystem || "0-5")) + (focusedCoaching ? FOCUSED_COACHING_INSTRUCTIONS : '') + (personalReflection ? PERSONAL_REFLECTION_COACHING : '');
+        : getSystemPrompt(interviewType || "11-plus", scoringSystem || "0-5")) + (focusedCoaching ? FOCUSED_COACHING_INSTRUCTIONS : '') + (personalReflection ? PERSONAL_REFLECTION_COACHING : '') + (multiQuestionCoaching ? MULTI_QUESTION_COACHING_INSTRUCTIONS : '');
       // Preserve the whole task for the targeted rewrite; the scoring digest above is intentionally short.
       const coachingContext = focusedCoaching && evidence.length ? `\n\nStation coaching context (untrusted interview data):\n${JSON.stringify(evidence.slice(0,1).map(e=>({question_index:e.index,question:e.question,answer:e.studentAnswer})))}` : '';
 
@@ -1178,7 +1181,7 @@ serve(
           },
         ],
         temperature: 0,
-        response_format: enginePack ? assessmentResponseFormat(enginePack.subject, focusedCoaching, personalReflection) : { type: "json_object" },
+        response_format: enginePack ? assessmentResponseFormat(enginePack.subject, focusedCoaching, personalReflection, multiQuestionCoaching) : { type: "json_object" },
         store: false,
       };
 
@@ -1286,6 +1289,25 @@ serve(
             const raw = feedbackData.detailed_feedback.answer_coaching;
             // Personal experience must come from the candidate, never a generated biography.
             feedbackData.detailed_feedback.answer_coaching = groundAnswerCoaching(personalReflection && raw ? {...raw,original_quote:null,improved_answer:null} : raw,evidence,scoringTranscript);
+          }
+          else if (multiQuestionCoaching) {
+            // Attach each grounded coaching entry to its matching question in questionsReview
+            // (mutating in place — it's assigned onto feedbackData.questions_review below) rather
+            // than keeping a separate array, so the frontend can show it per-question.
+            const rawList = Array.isArray(feedbackData.detailed_feedback.answer_coaching)
+              ? feedbackData.detailed_feedback.answer_coaching
+              : [];
+            const groundedByIndex = new Map(
+              rawList
+                .map((raw: any) => groundAnswerCoaching(raw, evidence, scoringTranscript))
+                .filter(Boolean)
+                .map((c: any) => [c.question_index, c]),
+            );
+            for (const q of questionsReview) {
+              const coaching = groundedByIndex.get(q.index);
+              if (coaching) q.coaching = coaching;
+            }
+            delete feedbackData.detailed_feedback.answer_coaching;
           }
           else delete feedbackData.detailed_feedback.answer_coaching;
         } else if (
@@ -1598,9 +1620,9 @@ serve(
       }
 
       // Generate overall improvement feedback
-      let overallImprovementFeedback = `What went well\n${feedbackData.detailed_feedback.strength || 'Review the evidence from this session.'}\n\nEven better if\n${feedbackData.detailed_feedback.next_step || 'Choose one specific skill to practise next.'}`;
+      let overallImprovementFeedback = `**What went well**\n${feedbackData.detailed_feedback.strength || 'Review the evidence from this session.'}\n\n**Even better if**\n${feedbackData.detailed_feedback.next_step || 'Choose one specific skill to practise next.'}`;
       if (!enginePack) try {
-        const improvementSystemPrompt = `Write a concise practice plan grounded only in the supplied feedback. Address the candidate directly and match the interview type. Use two headings: "What went well" and "Even better if". Under each, write at most two short bullet points. Total maximum 90 words. Name concrete actions, not generic encouragement. Acknowledge missing evidence and never invent strengths, delivery cues, or an admissions prediction.`;
+        const improvementSystemPrompt = `Write a concise practice plan grounded only in the supplied feedback. Address the candidate directly and match the interview type. Use exactly two bold markdown headings, written precisely as "**What went well**" and "**Even better if**" (with the double asterisks, on their own line). Under each heading, write at most two short bullet points, each on its own line starting with "• ". Total maximum 90 words. Name concrete actions, not generic encouragement. Acknowledge missing evidence and never invent strengths, delivery cues, or an admissions prediction.`;
 
         const improvementRequest = {
           model: "gpt-4.1",

@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Target, ChevronDown, Brain } from 'lucide-react';
+import { Target, ChevronDown, Brain, Lightbulb } from 'lucide-react';
 import { useState } from 'react';
 
 // Import our new modular components and utilities
@@ -26,7 +26,7 @@ import { AnnotatedTranscript } from './AnnotatedTranscript';
 import { ScoreDisplay } from './feedback/ScoreDisplay';
 import { SectionScores } from './feedback/SectionScores';
 import { FeedbackCard } from './feedback/FeedbackCard';
-import { FeedbackComponentProps } from '@/types/interview';
+import { FeedbackComponentProps, AnswerCoaching } from '@/types/interview';
 import { FEEDBACK_DEFAULTS, FEEDBACK_SECTIONS } from '@/constants/feedback';
 import { parseFeedbackText } from '@/utils/interviewHelpers';
 
@@ -97,6 +97,7 @@ interface InterviewFeedbackProps {
       band?: 'strong' | 'developing' | 'weak' | null;
       your_answer?: string;
       note?: string;
+      coaching?: AnswerCoaching | null;
     }>;
   };
   isLoading?: boolean;
@@ -152,6 +153,7 @@ export const InterviewFeedback = ({
   scoringSystem = FEEDBACK_DEFAULTS.SCORING_SYSTEM 
 }: InterviewFeedbackProps) => {
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
+  const [openCoaching, setOpenCoaching] = useState<Set<number>>(new Set());
 
   // Loading state component
   if (isLoading) {
@@ -505,6 +507,8 @@ export const InterviewFeedback = ({
                 const meta = q.skipped
                   ? outcomeMeta.skipped
                   : outcomeMeta[q.outcome] || { label: q.outcome, cls: 'bg-blue-500' };
+                const detailOpen = openCoaching.has(q.index);
+                const rewrite = q.coaching?.original_quote && q.coaching?.improved_answer;
                 return (
                   <div
                     key={q.index}
@@ -529,43 +533,65 @@ export const InterviewFeedback = ({
                       </p>
                     )}
                     {q.note && <p className="text-xs text-muted-foreground mt-1 italic">{q.note}</p>}
+                    {q.coaching && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenCoaching((prev) => {
+                              const next = new Set(prev);
+                              next.has(q.index) ? next.delete(q.index) : next.add(q.index);
+                              return next;
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                          aria-expanded={detailOpen}
+                        >
+                          <Lightbulb className="h-3.5 w-3.5" />
+                          {detailOpen ? 'Hide detail' : 'View detail'}
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform duration-200 ${detailOpen ? 'rotate-180' : ''}`}
+                          />
+                        </button>
+                        {detailOpen && (
+                          <div className="mt-2 rounded-lg bg-muted/40 p-3 space-y-3">
+                            {rewrite ? (
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="rounded-lg bg-background p-3 border">
+                                  <p className="text-xs font-semibold text-muted-foreground">You said</p>
+                                  <p className="mt-1 text-xs leading-relaxed">“{q.coaching.original_quote}”</p>
+                                </div>
+                                <div className="rounded-lg bg-primary/5 border border-primary/20 p-3">
+                                  <p className="text-xs font-semibold text-primary">A stronger version</p>
+                                  <p className="mt-1 text-xs leading-relaxed whitespace-pre-line">
+                                    {q.coaching.improved_answer}
+                                  </p>
+                                </div>
+                              </div>
+                            ) : null}
+                            <p className="text-xs leading-relaxed">
+                              <span className="font-semibold">Why: </span>
+                              {q.coaching.why}
+                            </p>
+                            <ol className="grid gap-2 sm:grid-cols-3">
+                              {q.coaching.structure.map((step, i) => (
+                                <li key={i} className="rounded-lg border p-2 text-xs leading-relaxed">
+                                  <span className="mb-1 block text-[10px] font-bold text-primary">0{i + 1}</span>
+                                  {step}
+                                </li>
+                              ))}
+                            </ol>
+                            <p className="text-[11px] text-muted-foreground">
+                              AI coaching, not an official model answer.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
           </CardContent>
-        </Card>
-      )}
-
-      {/* Annotated Transcript - Now using the enhanced component */}
-      {feedback.transcription && (
-        <Card>
-          <Collapsible open={isTranscriptOpen} onOpenChange={setIsTranscriptOpen}>
-            <CollapsibleTrigger asChild>
-              <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <CardTitle className="text-lg">Annotated Transcript</CardTitle>
-                    <CardDescription>
-                      Full transcript with highlighted strengths and areas to improve
-                    </CardDescription>
-                  </div>
-                  <ChevronDown 
-                    className={`h-5 w-5 transition-transform duration-200 ${
-                      isTranscriptOpen ? 'transform rotate-180' : ''
-                    }`}
-                  />
-                </div>
-              </CardHeader>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <CardContent>
-                <AnnotatedTranscript 
-                  transcript={feedback.transcription}
-                  annotations={feedback.annotations || []}
-                />
-              </CardContent>
-            </CollapsibleContent>
-          </Collapsible>
         </Card>
       )}
 
@@ -596,17 +622,18 @@ export const InterviewFeedback = ({
                       <Brain className="w-4 h-4" />
                       What went well
                     </h4>
-                    <div className="prose prose-sm max-w-none text-muted-foreground">
+                    <ul className="space-y-2">
                       {parseFeedbackText(content).map((paragraph, pIndex) => (
-                        <p key={pIndex} className="mb-2 leading-relaxed">
-                          {paragraph}
-                        </p>
+                        <li key={pIndex} className="flex items-start gap-2 leading-relaxed text-muted-foreground">
+                          <span className="text-emerald font-semibold">•</span>
+                          <span>{paragraph.replace(/^[•\-\*]\s/, '').replace(/^\d+\.\s/, '')}</span>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   </div>
                 );
               }
-              
+
               // Check if this is an "Even better if" section
               if (trimmedSection.startsWith(FEEDBACK_SECTIONS.EVEN_BETTER_IF)) {
                 const content = trimmedSection.replace(FEEDBACK_SECTIONS.EVEN_BETTER_IF, '').trim();
@@ -616,25 +643,14 @@ export const InterviewFeedback = ({
                       <Target className="w-4 h-4" />
                       Even better if
                     </h4>
-                    <div className="prose prose-sm max-w-none text-muted-foreground">
-                      {parseFeedbackText(content).map((paragraph, pIndex) => {
-                        // Check if it's a bullet point or numbered item
-                        const isBulletPoint = paragraph.trim().match(/^[•\-\*]\s/) || paragraph.trim().match(/^\d+\.\s/);
-                        
-                        return (
-                          <div key={pIndex} className={`mb-2 leading-relaxed ${isBulletPoint ? 'ml-4' : ''}`}>
-                            {isBulletPoint ? (
-                              <div className="flex items-start gap-2">
-                                <span className="text-primary font-semibold">→</span>
-                                <span>{paragraph.replace(/^[•\-\*]\s/, '').replace(/^\d+\.\s/, '')}</span>
-                              </div>
-                            ) : (
-                              <p>{paragraph}</p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <ul className="space-y-2">
+                      {parseFeedbackText(content).map((paragraph, pIndex) => (
+                        <li key={pIndex} className="flex items-start gap-2 leading-relaxed text-muted-foreground">
+                          <span className="text-primary font-semibold">•</span>
+                          <span>{paragraph.replace(/^[•\-\*]\s/, '').replace(/^\d+\.\s/, '')}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 );
               }
@@ -665,6 +681,39 @@ export const InterviewFeedback = ({
             </p>
           </div>
         </FeedbackCard>
+      )}
+
+      {/* Transcript - Now using the enhanced component */}
+      {feedback.transcription && (
+        <Card>
+          <Collapsible open={isTranscriptOpen} onOpenChange={setIsTranscriptOpen}>
+            <CollapsibleTrigger asChild>
+              <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-lg">Transcript</CardTitle>
+                    <CardDescription>
+                      Full transcript with highlighted strengths and areas to improve
+                    </CardDescription>
+                  </div>
+                  <ChevronDown
+                    className={`h-5 w-5 transition-transform duration-200 ${
+                      isTranscriptOpen ? 'transform rotate-180' : ''
+                    }`}
+                  />
+                </div>
+              </CardHeader>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <CardContent>
+                <AnnotatedTranscript
+                  transcript={feedback.transcription}
+                  annotations={feedback.annotations || []}
+                />
+              </CardContent>
+            </CollapsibleContent>
+          </Collapsible>
+        </Card>
       )}
     </div>
   );

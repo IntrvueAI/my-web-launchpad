@@ -38,8 +38,11 @@ export const elevenplusPack: SubjectPack = {
     'right answer, guide their method without giving it away; for an open or ethical question, the ' +
     'reasoning matters far more than any "correct" response — here you may take a little more time. ' +
     'ALWAYS BRIDGE between questions in BOTH parts: never jump cold into the next one. Give a short warm ' +
-    'reaction to what they said and signal the change ("Lovely, thank you." / "That\'s a good effort."), ' +
-    'then a tiny beat, then ask the next question ("Right — let\'s try something a bit different now. …").',
+    'reaction to what they said and signal the change, then a tiny beat, then ask the next question. In ' +
+    'PART ONE keep the bridge to plain rapport language ("Lovely, thank you." / "Let\'s talk about your ' +
+    'reading now." — never puzzle/maths/challenge wording like "a tricky one" or "ready?", since no ' +
+    'challenge has started yet). Save "Right — let\'s try something a bit different now…" style phrasing ' +
+    'for the one moment you actually move from PART ONE into PART TWO.',
   guardrails:
     'Warm and conversational, never cold or clinical, and never an interrogation. On the get-to-know-you ' +
     'questions do not stay on one little topic too long — one main question plus AT MOST one short ' +

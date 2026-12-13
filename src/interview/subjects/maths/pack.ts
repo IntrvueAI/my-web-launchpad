@@ -15,7 +15,9 @@ export const mathsPack: SubjectPack = {
     'whether the final number is right.',
   speakingNotes:
     'Read each question clearly, once; repeat it verbatim if asked, but do not rephrase the maths. ' +
-    'Push for the working, not just the number: "talk me through how you got that."',
+    'Push for the working, not just the number: "talk me through how you got that." But if they already ' +
+    'narrated their method and it is clear and correct, do not ask them to repeat or re-explain it — ' +
+    'affirm briefly ("Nice, that\'s right") and move to the next question.',
   guardrails:
     'One question at a time; stay on script. Never reveal or hint at the final answer, and never teach ' +
     'new maths. Once a question begins, gently steer the student to attempt it. Age-appropriate throughout.',
