@@ -110,6 +110,11 @@ const MedicineCreditsStore: React.FC = () => {
               <CardContent className="flex flex-1 flex-col gap-4">
                 <Price pence={pack.amountPence} offer={offer} />
                 <p className="flex-1 text-sm text-muted-foreground">{item.detail}</p>
+                <p className="text-xs text-muted-foreground">
+                  You can cancel within 14 days of purchase for a full refund on unused credits
+                  — that ends once you start an interview with one. See our{" "}
+                  <a href="/terms#cancel-and-refunds" className="underline">cancellation terms</a>.
+                </p>
                 <Button
                   className="w-full"
                   onClick={() => void buy(item.id)}
@@ -179,6 +184,11 @@ const SchoolCreditsStore: React.FC = () => {
             </CardHeader>
             <CardContent className="space-y-4">
               <Price pence={p.priceCents} offer={offer} />
+              <p className="text-xs text-muted-foreground">
+                You can cancel within 14 days of purchase for a full refund on unused credits —
+                that ends once you start an interview with one. See our{" "}
+                <a href="/terms#cancel-and-refunds" className="underline">cancellation terms</a>.
+              </p>
               <Button
                 className="w-full"
                 onClick={() => handleBuy(p.credits)}
