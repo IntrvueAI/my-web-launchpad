@@ -11,7 +11,7 @@ export default function Terms() {
       <Link to="/" className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-4 w-4" /> Back
       </Link>
-      <article className="prose prose-sm sm:prose-base max-w-none">
+      <article className="prose prose-sm sm:prose-base dark:prose-invert max-w-none">
         <h1>Terms of Service</h1>
         <p className="text-muted-foreground">Last updated: {COMPANY.termsDate}</p>
 
