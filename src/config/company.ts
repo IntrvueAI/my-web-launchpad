@@ -20,9 +20,9 @@ export const COMPANY = {
 } as const;
 
 /** "Intrvue is a trading name of IKYK Limited, registered in England and Wales, company number
- *  16214136. Registered office: ... ICO registration: ..." — the line every footer and
- *  transactional email must show. */
+ *  16214136. ICO registration: ..." — the short line every footer and transactional email shows.
+ *  The full registered office address lives on the Terms/Privacy pages (section 1), one click
+ *  away — UK trading-disclosure rules require it to be reasonably accessible, not on every page. */
 export const companyFooterLine = () =>
   `${COMPANY.tradingName} is a trading name of ${COMPANY.legalName}, registered in ${COMPANY.jurisdiction}, ` +
-  `company number ${COMPANY.companyNumber}. Registered office: ${COMPANY.registeredOffice}. ` +
-  `ICO registration: ${COMPANY.icoRegistrationNumber}.`;
+  `company number ${COMPANY.companyNumber}. ICO registration: ${COMPANY.icoRegistrationNumber}.`;

@@ -19,6 +19,13 @@ import {
   CardHeader,
 } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { COMPANY } from "@/config/company";
@@ -54,6 +61,7 @@ const Auth = () => {
   );
   const [resetEmail, setResetEmail] = useState("");
   const [resetSent, setResetSent] = useState(false);
+  const [helpMode, setHelpMode] = useState<"choose" | "code" | "reset">("choose");
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const consent: PendingConsent = {
@@ -171,7 +179,16 @@ const Auth = () => {
     const sanitizedEmail = sanitizeInput(email);
 
     const { error } = await authSignIn(sanitizedEmail, password);
-    if (error) setError(authErrorMessage(error));
+    if (error) {
+      setError(authErrorMessage(error));
+      // Wrong email/password specifically (not a network/rate-limit issue) — offer a way back in.
+      if ((error as { code?: string })?.code === "invalid_credentials") {
+        setResetEmail(sanitizedEmail);
+        setResetSent(false);
+        setHelpMode("choose");
+        setShowForgotPassword(true);
+      }
+    }
     if (!error) {
       navigate(founderReturnPath());
     }
@@ -245,83 +262,7 @@ const Auth = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {showForgotPassword ? (
-              <div className="space-y-4">
-                <div className="text-center">
-                  <h3 className="text-lg font-semibold mb-2">
-                    Forgot Password?
-                  </h3>
-                  <p className="text-sm text-muted-foreground mb-4">
-                    {EMAIL_SIGN_IN_AVAILABLE
-                      ? "Enter your email address and we'll send you a link to reset your password."
-                      : "Reset emails are temporarily unavailable. If your account uses Google, sign in with Google to set a new password."}
-                  </p>
-                </div>
-
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-
-                {!EMAIL_SIGN_IN_AVAILABLE && GOOGLE_SIGN_IN_AVAILABLE && (
-                  <Button
-                    onClick={() => handleGoogleSignIn(false)}
-                    className="w-full min-h-[44px]"
-                    disabled={loading}
-                  >
-                    {loading ? "Signing in..." : "Continue with Google"}
-                  </Button>
-                )}
-                {resetSent ? (
-                  <Alert>
-                    <AlertDescription>
-                      If an account exists with that email, a reset link is on
-                      its way. Check your inbox and spam folder, then open the
-                      latest link.
-                    </AlertDescription>
-                  </Alert>
-                ) : (
-                  EMAIL_SIGN_IN_AVAILABLE && (
-                    <form onSubmit={handleForgotPassword} className="space-y-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="reset-email">Email</Label>
-                        <Input
-                          id="reset-email"
-                          type="email"
-                          autoComplete="email"
-                          placeholder="Enter your email"
-                          value={resetEmail}
-                          onChange={(e) => setResetEmail(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <Button
-                        type="submit"
-                        className="w-full min-h-[44px]"
-                        disabled={loading}
-                      >
-                        {loading ? "Sending..." : "Send Reset Link"}
-                      </Button>
-                    </form>
-                  )
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="w-full"
-                  onClick={() => {
-                    setShowForgotPassword(false);
-                    setError(null);
-                    setResetEmail("");
-                    setResetSent(false);
-                  }}
-                >
-                  Back to Sign In
-                </Button>
-              </div>
-            ) : (
-              <Tabs defaultValue="signin" className="space-y-4">
+            <Tabs defaultValue="signin" className="space-y-4">
                 <TabsList className="grid w-full grid-cols-2">
                   <TabsTrigger value="signin">Sign In</TabsTrigger>
                   <TabsTrigger value="signup">Sign Up</TabsTrigger>
@@ -340,7 +281,6 @@ const Auth = () => {
                       have a password, you can sign in below.
                     </p>
                   )}
-                  {EMAIL_SIGN_IN_AVAILABLE && <EmailCodeSignIn />}
                   {GOOGLE_SIGN_IN_AVAILABLE && (
                     <Button
                       onClick={() => handleGoogleSignIn(false)}
@@ -403,6 +343,7 @@ const Auth = () => {
                             setError(null);
                             setResetSent(false);
                             setResetEmail(email);
+                            setHelpMode("choose");
                             setShowForgotPassword(true);
                           }}
                           className="text-sm text-primary hover:underline"
@@ -593,8 +534,139 @@ const Auth = () => {
                     </Alert>
                   )}
                 </TabsContent>
-              </Tabs>
-            )}
+            </Tabs>
+
+            <Dialog
+              open={showForgotPassword}
+              onOpenChange={(open) => {
+                setShowForgotPassword(open);
+                if (!open) {
+                  setError(null);
+                  setResetEmail("");
+                  setResetSent(false);
+                  setHelpMode("choose");
+                }
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>
+                    {helpMode === "code"
+                      ? "Sign in with an email code"
+                      : helpMode === "reset"
+                        ? "Reset your password"
+                        : "Trouble signing in?"}
+                  </DialogTitle>
+                  {helpMode === "choose" && (
+                    <DialogDescription>
+                      Choose another way to get back into your account.
+                    </DialogDescription>
+                  )}
+                </DialogHeader>
+
+                {error && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{error}</AlertDescription>
+                  </Alert>
+                )}
+
+                {helpMode === "choose" && (
+                  <div className="space-y-3">
+                    {EMAIL_SIGN_IN_AVAILABLE && (
+                      <Button
+                        className="w-full min-h-[44px]"
+                        onClick={() => setHelpMode("code")}
+                      >
+                        Email me a sign-in code
+                      </Button>
+                    )}
+                    {EMAIL_SIGN_IN_AVAILABLE && (
+                      <Button
+                        variant="outline"
+                        className="w-full min-h-[44px]"
+                        onClick={() => setHelpMode("reset")}
+                      >
+                        Reset my password
+                      </Button>
+                    )}
+                    {!EMAIL_SIGN_IN_AVAILABLE && GOOGLE_SIGN_IN_AVAILABLE && (
+                      <Button
+                        onClick={() => handleGoogleSignIn(false)}
+                        className="w-full min-h-[44px]"
+                        disabled={loading}
+                      >
+                        {loading ? "Signing in..." : "Continue with Google"}
+                      </Button>
+                    )}
+                    {!EMAIL_SIGN_IN_AVAILABLE && (
+                      <p className="text-sm text-muted-foreground">
+                        Password reset emails are temporarily unavailable. If
+                        your account uses Google, sign in with Google above to
+                        set a new password.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {helpMode === "code" && (
+                  <div className="space-y-3">
+                    <EmailCodeSignIn />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full"
+                      onClick={() => setHelpMode("choose")}
+                    >
+                      Back
+                    </Button>
+                  </div>
+                )}
+
+                {helpMode === "reset" && (
+                  <div className="space-y-3">
+                    {resetSent ? (
+                      <Alert>
+                        <AlertDescription>
+                          If an account exists with that email, a reset link is
+                          on its way. Check your inbox and spam folder, then
+                          open the latest link.
+                        </AlertDescription>
+                      </Alert>
+                    ) : (
+                      <form onSubmit={handleForgotPassword} className="space-y-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="reset-email">Email</Label>
+                          <Input
+                            id="reset-email"
+                            type="email"
+                            autoComplete="email"
+                            placeholder="Enter your email"
+                            value={resetEmail}
+                            onChange={(e) => setResetEmail(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <Button
+                          type="submit"
+                          className="w-full min-h-[44px]"
+                          disabled={loading}
+                        >
+                          {loading ? "Sending..." : "Send Reset Link"}
+                        </Button>
+                      </form>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full"
+                      onClick={() => setHelpMode("choose")}
+                    >
+                      Back
+                    </Button>
+                  </div>
+                )}
+              </DialogContent>
+            </Dialog>
           </CardContent>
         </Card>
       </div>

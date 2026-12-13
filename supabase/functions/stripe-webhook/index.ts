@@ -9,11 +9,10 @@ import { logAppEvent } from "./_shared/appLogger.ts";
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
 // Deno edge functions can't import src/config/company.ts (Vite-only module resolution), so this
-// mirrors it directly. Keep in sync with COMPANY in src/config/company.ts.
+// mirrors it directly. Keep in sync with companyFooterLine() in src/config/company.ts.
 const COMPANY_FOOTER_LINE =
   "Intrvue is a trading name of IKYK Limited, registered in England and Wales, company number " +
-  "16214136. Registered office: Office 86-90, Paul Street, 3rd Floor, London, United Kingdom, " +
-  "EC2A 4NE. ICO registration: C2113037.";
+  "16214136. ICO registration: C2113037.";
 
 async function sendOrderConfirmationEmail(
   service: ReturnType<typeof createClient>,
