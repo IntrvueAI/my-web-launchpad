@@ -9,6 +9,22 @@ const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
+// Deno edge functions can't import src/config/company.ts (Vite-only module resolution), so this
+// mirrors it directly. Keep in sync with COMPANY in src/config/company.ts.
+const COMPANY_FOOTER_LINE =
+  "Intrvue is a trading name of IKYK Limited, registered in England and Wales, company number " +
+  "16214136. Registered office: Office 86-90, Paul Street, 3rd Floor, London, United Kingdom, " +
+  "EC2A 4NE. ICO registration: C2113037.";
+
+const emailFooter = () => `
+  <p>${COMPANY_FOOTER_LINE}</p>
+  <p>
+    <a href="https://intrvue.ai/privacy">Privacy Policy</a> &middot;
+    <a href="https://intrvue.ai/terms">Terms of Service</a> &middot;
+    <a href="mailto:founders@intrvue.ai">founders@intrvue.ai</a>
+  </p>
+`;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -82,7 +98,7 @@ const getEmailTemplate = (type: string, data: any) => {
           </div>
           <div class="footer">
             <p>If you didn't create an account, you can safely ignore this email.</p>
-            <p>© 2025 Intrvue AI. All rights reserved.</p>
+            ${emailFooter()}
           </div>
         </div>
       `;
@@ -90,7 +106,8 @@ const getEmailTemplate = (type: string, data: any) => {
     case "magic_link":
       return `${baseStyle}<div class="email-container"><div class="header"><h1>Sign in to Intrvue AI</h1></div>
         <div class="content"><p>Use your requested sign-in link below.</p><a class="button" href="${data.confirmationUrl}">Sign in</a>
-        <p>If you did not request this link, you can ignore this email.</p></div></div>`;
+        <p>If you did not request this link, you can ignore this email.</p></div>
+        <div class="footer">${emailFooter()}</div></div>`;
 
     case "reset":
       return `
@@ -109,7 +126,7 @@ const getEmailTemplate = (type: string, data: any) => {
           </div>
           <div class="footer">
             <p>If you didn't request a password reset, you can safely ignore this email.</p>
-            <p>© 2025 Intrvue AI. All rights reserved.</p>
+            ${emailFooter()}
           </div>
         </div>
       `;
@@ -125,7 +142,7 @@ const getEmailTemplate = (type: string, data: any) => {
             <p>You have received this email from Intrvue AI.</p>
           </div>
           <div class="footer">
-            <p>© 2025 Intrvue AI. All rights reserved.</p>
+            ${emailFooter()}
           </div>
         </div>
       `;
