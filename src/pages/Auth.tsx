@@ -140,7 +140,11 @@ const Auth = () => {
     const sanitizedName = sanitizeInput(fullName);
 
     if (!agreedToTerms) {
-      setError("Please confirm you are the parent or guardian and agree to the Terms of Service.");
+      setError(
+        isMedicineSite()
+          ? "Please confirm you are 18 or over and agree to the Terms of Service."
+          : "Please confirm you are the parent or guardian and agree to the Terms of Service.",
+      );
       setLoading(false);
       return;
     }
@@ -198,7 +202,11 @@ const Auth = () => {
 
   const handleGoogleSignIn = async (requireConsent: boolean) => {
     if (requireConsent && !agreedToTerms) {
-      setError("Please confirm you are the parent or guardian and agree to the Terms of Service.");
+      setError(
+        isMedicineSite()
+          ? "Please confirm you are 18 or over and agree to the Terms of Service."
+          : "Please confirm you are the parent or guardian and agree to the Terms of Service.",
+      );
       return;
     }
     setLoading(true);
@@ -391,8 +399,9 @@ const Auth = () => {
                         htmlFor="signup-consent"
                         className="text-sm font-normal leading-snug"
                       >
-                        I am 18 or over, I am the parent or legal guardian of
-                        the child I will add, and I agree to the{" "}
+                        {isMedicineSite()
+                          ? "I am 18 or over and I agree to the "
+                          : "I am 18 or over, I am the parent or legal guardian of the child I will add, and I agree to the "}
                         <a
                           href="/terms"
                           target="_blank"
